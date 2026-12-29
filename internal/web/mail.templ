@@ -256,7 +256,7 @@ templ messageView(m shown) {
 		}
 		<p class="message-foot">
 			if m.Draft {
-				@ruta.Button(ruta.ButtonProps{Icon: ruta.IconPencil, Href: fmt.Sprintf("/compose?draft=%d", m.ID)}) {
+				@ruta.Button(ruta.ButtonProps{Icon: ruta.IconPencil, Href: draftLink(m.Message)}) {
 					{ tr(ctx, "Continue", "Продовжити") }
 				}
 			} else {

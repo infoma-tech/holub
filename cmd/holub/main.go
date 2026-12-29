@@ -18,6 +18,10 @@ const usage = `usage: holub [-config file] <command>
 
   serve                          run the server
   dns <domain>                   print the DNS records to publish
+  backup                         write a backup of everything to standard output
+  restore                        read a backup from standard input, for an empty server
+  import <address> <url>         copy the mail of an account elsewhere, for example
+                                 from imaps://ann@old.example@imap.old.example
 
   admin domain add <domain>      serve a domain and create its DKIM keys
   admin domain list
@@ -62,6 +66,11 @@ func run(ctx context.Context, file string, args []string) (err error) {
 	if err != nil {
 		return err
 	}
+	if args[0] == "serve" {
+		if err := store.TakeRestored(ctx, c.DataDir); err != nil {
+			return err
+		}
+	}
 	st, err := store.Open(ctx, c.DataDir)
 	if err != nil {
 		return err
@@ -73,6 +82,12 @@ func run(ctx context.Context, file string, args []string) (err error) {
 		return serve(ctx, c, st)
 	case command == "dns" && len(rest) == 1:
 		return printDNS(ctx, os.Stdout, c, st, rest[0])
+	case command == "backup" && len(rest) == 0:
+		return backup(ctx, st, os.Stdout)
+	case command == "restore" && len(rest) == 0:
+		return restore(ctx, st, os.Stdin)
+	case command == "import" && len(rest) == 2:
+		return importMail(ctx, os.Stdout, st, rest[0], rest[1])
 	case command == "admin":
 		return admin(ctx, os.Stdout, st, rest)
 	}

@@ -45,9 +45,10 @@ func (a *Account) Correspondents(ctx context.Context, limit int) ([]string, erro
 	return all, nil
 }
 
-// SaveDraft stores a message in Drafts and returns its id. A draft with the same
-// Message-ID is replaced and keeps its id. If the message was sent in the
-// meantime, the error is ErrSent.
+// SaveDraft stores a message in Drafts and returns its id. It replaces a draft
+// with the same Message-ID, which gets a new id: the content that belongs to an
+// id never changes. If the message was sent in the meantime, the error is
+// ErrSent.
 func (a *Account) SaveDraft(ctx context.Context, raw io.Reader) (id int64, err error) {
 	m, err := a.stage(raw)
 	if err != nil {
@@ -62,28 +63,30 @@ func (a *Account) SaveDraft(ctx context.Context, raw io.Reader) (id int64, err e
 		if err := checkUnsent(ctx, tx, m.info.messageID); err != nil {
 			return err
 		}
+		if replaced, err = destroyDrafts(ctx, tx, m.info.messageID); err != nil {
+			return err
+		}
 		mailbox, err := mailboxWithRole(ctx, tx, Drafts)
 		if err != nil {
 			return err
 		}
-		var blob string
-		err = tx.QueryRowContext(ctx, `SELECT id, blob FROM message WHERE mailbox = ? AND message_id = ?`, mailbox, m.info.messageID).Scan(&id, &blob)
-		if errors.Is(err, sql.ErrNoRows) {
-			uid, err := a.insert(ctx, tx, m, mailbox, []string{`\Draft`, `\Seen`}, time.Now())
-			if err != nil {
-				return err
-			}
-			return tx.QueryRowContext(ctx, `SELECT id FROM message WHERE mailbox = ? AND uid = ?`, mailbox, uid).Scan(&id)
-		} else if err != nil {
-			return err
-		}
-		replaced = []string{blob}
-		return a.replace(ctx, tx, id, mailbox, m)
+		id, _, err = a.insert(ctx, tx, m, mailbox, []string{`\Draft`, `\Seen`}, time.Now())
+		return err
 	})
 	if err != nil {
 		return 0, err
 	}
 	return id, a.dropBlobs(ctx, replaced)
+}
+
+// Draft finds the draft with a Message-ID.
+func (a *Account) Draft(ctx context.Context, messageID string) (m Message, ok bool, err error) {
+	list, err := a.messages(ctx, `SELECT `+messageColumns+` FROM message m JOIN mailbox b ON b.id = m.mailbox
+		WHERE b.role = 'drafts' AND m.message_id = ? AND m.message_id != '' ORDER BY m.id DESC LIMIT 1`, messageID)
+	if err != nil || len(list) == 0 {
+		return Message{}, false, err
+	}
+	return list[0], true, nil
 }
 
 // ErrSent says that a message written here was already sent.
@@ -117,28 +120,6 @@ func destroyDrafts(ctx context.Context, tx *sql.Tx, messageID string) (blobs []s
 		return nil, err
 	}
 	return destroy(ctx, tx, `mailbox = ? AND message_id = ? AND message_id != ''`, mailbox, messageID)
-}
-
-// replace gives a message new content. It also gets a new UID, because IMAP
-// clients never fetch the content of a UID twice.
-func (a *Account) replace(ctx context.Context, tx *sql.Tx, id, mailbox int64, m *staged) error {
-	if err := m.keep(); err != nil {
-		return err
-	}
-	if _, err := moveMessage(ctx, tx, id, mailbox); err != nil {
-		return err
-	}
-	in := m.info
-	_, err := tx.ExecContext(ctx, `UPDATE message SET blob = ?, size = ?, message_id = ?, subject = ?, sender = ?, recipients = ?,
-		sent_at = ?, received_at = ?, preview = ?, attachments = ? WHERE id = ?`,
-		m.blob, m.size, in.messageID, in.subject, in.sender, in.recipients, nullTime(in.date), time.Now().Unix(), preview(in.text), in.attachments, id)
-	if err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM search WHERE rowid = ?`, id); err != nil {
-		return err
-	}
-	return index(ctx, tx, id, in)
 }
 
 // Destroy deletes messages of a mailbox for good.

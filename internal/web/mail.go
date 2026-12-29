@@ -278,7 +278,7 @@ func (r *request) row(v view, messages []store.Message) row {
 	if v.Mailbox.Role == store.Drafts && v.Search == "" {
 		for _, m := range messages {
 			if m.Mailbox == v.Mailbox.ID {
-				out.Href = fmt.Sprintf("/compose?draft=%d", m.ID)
+				out.Href = draftLink(m)
 			}
 		}
 	}

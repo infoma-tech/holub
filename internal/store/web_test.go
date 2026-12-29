@@ -41,8 +41,8 @@ func TestDraft(t *testing.T) {
 	must(t, err)
 	after, err := a.Messages(ctx, Drafts)
 	must(t, err)
-	// IMAP does not allow a message to change, so it must look like a new one.
-	if first != second || len(after) != 1 || after[0].Preview != "two" || after[0].UID <= before[0].UID {
+	// Neither IMAP nor JMAP allows a message to change, so it must be a new one.
+	if first == second || len(after) != 1 || after[0].Preview != "two" || after[0].UID <= before[0].UID {
 		t.Errorf("before %+v, after %+v", before, after)
 	}
 	if f, err := a.OpenBlob(before[0].Blob); err == nil {

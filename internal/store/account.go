@@ -85,7 +85,7 @@ func (a *Account) Deliver(ctx context.Context, role Role, raw io.Reader, receive
 		if err != nil {
 			return err
 		}
-		_, err = a.insert(ctx, tx, m, mailbox, nil, receivedAt)
+		_, _, err = a.insert(ctx, tx, m, mailbox, nil, receivedAt)
 		return err
 	})
 }
@@ -120,7 +120,7 @@ func (a *Account) Append(ctx context.Context, path string, raw io.Reader, flags 
 				return err
 			}
 		}
-		uid, err = a.insert(ctx, tx, staged, m.ID, MergeFlags(nil, AddFlags, flags), receivedAt)
+		_, uid, err = a.insert(ctx, tx, staged, m.ID, MergeFlags(nil, AddFlags, flags), receivedAt)
 		return err
 	})
 	return m, uid, err
@@ -159,7 +159,13 @@ func (a *Account) Watch() (changed <-chan struct{}, stop func()) {
 
 // logChange records that an object changed and returns the account's new state.
 func logChange(ctx context.Context, tx *sql.Tx, kind string, object int64, action string) (int64, error) {
-	res, err := tx.ExecContext(ctx, `INSERT INTO change (kind, object, action) VALUES (?, ?, ?)`, kind, object, action)
+	return logThread(ctx, tx, kind, object, action, 0)
+}
+
+// logThread also names the thread, which cannot be looked up any more once a
+// message is destroyed.
+func logThread(ctx context.Context, tx *sql.Tx, kind string, object int64, action string, thread int64) (int64, error) {
+	res, err := tx.ExecContext(ctx, `INSERT INTO change (kind, object, action, thread) VALUES (?, ?, ?, ?)`, kind, object, action, thread)
 	if err != nil {
 		return 0, err
 	}
@@ -176,23 +182,23 @@ func nextUID(ctx context.Context, tx *sql.Tx, mailbox int64) (uint32, error) {
 	return uid, err
 }
 
-// insert adds a row for a staged message and returns its UID.
-func (a *Account) insert(ctx context.Context, tx *sql.Tx, m *staged, mailbox int64, flags []string, receivedAt time.Time) (uint32, error) {
+// insert adds a row for a staged message.
+func (a *Account) insert(ctx context.Context, tx *sql.Tx, m *staged, mailbox int64, flags []string, receivedAt time.Time) (id int64, uid uint32, err error) {
 	if err := m.keep(); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	thread, err := findThread(ctx, tx, m.info.references)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	return insertRow(ctx, tx, m.info, m.blob, m.size, mailbox, flags, thread, receivedAt.Unix())
 }
 
 // insertRow adds a message whose blob is in place. Thread 0 starts a new one.
-func insertRow(ctx context.Context, tx *sql.Tx, info info, blob string, size, mailbox int64, flags []string, thread, receivedAt int64) (uint32, error) {
-	uid, err := nextUID(ctx, tx, mailbox)
+func insertRow(ctx context.Context, tx *sql.Tx, info info, blob string, size, mailbox int64, flags []string, thread, receivedAt int64) (id int64, uid uint32, err error) {
+	uid, err = nextUID(ctx, tx, mailbox)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	// The change needs the message's id and the message needs the change's
 	// modseq, so the message gets its modseq and thread afterwards.
@@ -202,23 +208,23 @@ func insertRow(ctx context.Context, tx *sql.Tx, info info, blob string, size, ma
 		mailbox, uid, blob, size, info.messageID, info.subject, info.sender, info.recipients, nullTime(info.date), receivedAt, encodeFlags(flags),
 		preview(info.text), info.attachments)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	id, err := res.LastInsertId()
+	id, err = res.LastInsertId()
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	if thread == 0 {
 		thread = id
 	}
 	modseq, err := logChange(ctx, tx, "message", id, "create")
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE message SET thread = ?, modseq = ? WHERE id = ?`, thread, modseq, id); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	return uid, index(ctx, tx, id, info)
+	return id, uid, index(ctx, tx, id, info)
 }
 
 func index(ctx context.Context, tx *sql.Tx, id int64, info info) error {

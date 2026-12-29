@@ -169,6 +169,8 @@ document.addEventListener('click', (e) => {
 let timer = 0;
 let saving = false;
 let changed = false;
+/** @type {HTMLFormElement | undefined} what to submit once the draft is saved */
+let waiting;
 
 function save() {
 	const form = document.getElementById('compose');
@@ -183,13 +185,17 @@ function save() {
 
 function saved() {
 	settle();
-	if (changed) later();
+	const form = waiting;
+	waiting = undefined;
+	if (form?.isConnected) form.requestSubmit();
+	else if (changed) later();
 }
 
 function failed() {
 	const message = document.getElementById('compose')?.dataset.failed;
 	document.dispatchEvent(new CustomEvent('ruta:toast', { detail: { tone: 'danger', message } }));
 	settle();
+	waiting = undefined;
 	changed = true;
 	clearTimeout(timer);
 	timer = window.setTimeout(save, 10000);
@@ -216,6 +222,12 @@ for (const type of ['input', 'change']) {
 
 document.addEventListener('submit', (e) => {
 	if (!(e.target instanceof Element) || !e.target.matches('#compose, #discard')) return;
+	if (saving) { // its answer may name files that the message needs
+		e.preventDefault();
+		e.stopPropagation();
+		waiting = /** @type {HTMLFormElement} */ (e.target);
+		return;
+	}
 	clearTimeout(timer);
 	changed = false;
 	e.target.querySelector('.compose-actions [type=submit]')?.setAttribute('aria-busy', 'true');

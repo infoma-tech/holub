@@ -13,7 +13,7 @@ import (
 // Submission is a message that the account's owner sends.
 type Submission struct {
 	ID         string
-	Copy       io.Reader // for the Sent mailbox
+	Copy       io.Reader // for the Sent mailbox; nil if the program keeps its own
 	Message    io.Reader // for the recipients
 	Sender     string
 	Recipients []string
@@ -39,11 +39,14 @@ type Recipient struct {
 
 // Submit saves a message in Sent and queues it, both or neither.
 func (a *Account) Submit(ctx context.Context, s Submission) error {
-	sent, err := a.stage(s.Copy)
-	if err != nil {
-		return err
+	var sent *staged
+	if s.Copy != nil {
+		var err error
+		if sent, err = a.stage(s.Copy); err != nil {
+			return err
+		}
+		defer sent.discard()
 	}
-	defer sent.discard()
 	out, err := a.stage(s.Message)
 	if err != nil {
 		return err
@@ -61,16 +64,18 @@ func (a *Account) Submit(ctx context.Context, s Submission) error {
 				return err
 			}
 		}
-		mailbox, err := mailboxWithRole(ctx, tx, Sent)
-		if err != nil {
-			return err
-		}
-		uid, err := a.insert(ctx, tx, sent, mailbox, []string{`\Seen`}, now)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE message SET submitted_at = ? WHERE mailbox = ? AND uid = ?`, now.Unix(), mailbox, uid); err != nil {
-			return err
+		if sent != nil {
+			mailbox, err := mailboxWithRole(ctx, tx, Sent)
+			if err != nil {
+				return err
+			}
+			id, _, err := a.insert(ctx, tx, sent, mailbox, []string{`\Seen`}, now)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE message SET submitted_at = ? WHERE id = ?`, now.Unix(), id); err != nil {
+				return err
+			}
 		}
 		if err := out.keep(); err != nil {
 			return err

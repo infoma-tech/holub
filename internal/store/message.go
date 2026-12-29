@@ -269,7 +269,8 @@ func (a *Account) copyMessage(ctx context.Context, tx *sql.Tx, id, dest int64) (
 		return 0, err
 	}
 	defer func() { _ = f.Close() }()
-	return insertRow(ctx, tx, parse(f), blob, size, dest, list, thread, receivedAt)
+	_, uid, err := insertRow(ctx, tx, parse(f), blob, size, dest, list, thread, receivedAt)
+	return uid, err
 }
 
 // Expunge destroys those of the messages that are in the mailbox and still
@@ -298,13 +299,14 @@ func destroy(ctx context.Context, tx *sql.Tx, where string, args ...any) (blobs 
 	}
 	for _, id := range ids {
 		var blob string
-		if err := tx.QueryRowContext(ctx, `DELETE FROM message WHERE id = ? RETURNING blob`, id).Scan(&blob); err != nil {
+		var thread int64
+		if err := tx.QueryRowContext(ctx, `DELETE FROM message WHERE id = ? RETURNING blob, thread`, id).Scan(&blob, &thread); err != nil {
 			return nil, err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM search WHERE rowid = ?`, id); err != nil {
 			return nil, err
 		}
-		if _, err := logChange(ctx, tx, "message", id, "destroy"); err != nil {
+		if _, err := logThread(ctx, tx, "message", id, "destroy", thread); err != nil {
 			return nil, err
 		}
 		blobs = append(blobs, blob)

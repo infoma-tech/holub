@@ -161,6 +161,7 @@ var ErrNoPart = errors.New("no such part")
 // Attachment is a file to send.
 type Attachment struct {
 	Name, Type string
+	ContentID  string // optional; without angle brackets
 	WriteTo    func(io.Writer) error
 }
 
@@ -218,6 +219,9 @@ func (m *Message) Write(w io.Writer, attachments []Attachment) error {
 		}
 		h.SetContentType(a.Type, nil)
 		h.SetFilename(a.Name)
+		if a.ContentID != "" {
+			h.Set("Content-Id", "<"+a.ContentID+">")
+		}
 		h.Set("Content-Transfer-Encoding", "base64")
 		part, err := mw.CreateAttachment(h)
 		if err != nil {

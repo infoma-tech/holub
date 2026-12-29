@@ -9,6 +9,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/mail"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -42,9 +43,29 @@ type draft struct {
 type file struct {
 	message.Part
 	Message int64
+	Draft   bool
 }
 
-func (f file) ref() string  { return fmt.Sprintf("%d/%d", f.Message, f.Index) }
+// draftFile starts the names of files in the draft that is being written. They go
+// by Content-ID, because every save makes a new message of the draft.
+const draftFile = "draft/"
+
+func (f file) ref() string {
+	if f.Draft {
+		return draftFile + f.ContentID
+	}
+	return fmt.Sprintf("%d/%d", f.Message, f.Index)
+}
+
+// draftLink opens a draft in the composer. The Message-ID stays valid when the
+// draft is saved again.
+func draftLink(m store.Message) string {
+	if m.MessageID == "" {
+		return fmt.Sprintf("/compose?draft=%d", m.ID)
+	}
+	return "/compose?draft=" + url.QueryEscape(m.MessageID)
+}
+
 func (f file) href() string { return fmt.Sprintf("/message/%d/part/%d", f.Message, f.Index) }
 
 func (r *request) compose() error {
@@ -57,9 +78,18 @@ func (r *request) compose() error {
 	}
 	title := tr(r.ctx, "New message", "Новий лист")
 	for _, kind := range []string{"draft", "reply", "all", "forward"} {
-		id, err := strconv.ParseInt(query.Get(kind), 10, 64)
-		if err != nil {
+		if !query.Has(kind) {
 			continue
+		}
+		id, err := strconv.ParseInt(query.Get(kind), 10, 64)
+		if err != nil && kind == "draft" {
+			m, _, err := r.account.Draft(r.ctx, query.Get(kind))
+			if err != nil {
+				return err
+			}
+			id = m.ID
+		} else if err != nil {
+			return errNotFound
 		}
 		m, f, err := r.openMessage(id)
 		if err != nil {
@@ -130,7 +160,7 @@ func (d *draft) load(m store.Message, original *message.Message) {
 	}
 	d.Text = strings.TrimRight(d.Text, "\r\n") // a message always ends with a line break
 	for _, p := range original.Parts {
-		d.Files = append(d.Files, file{p, m.ID})
+		d.Files = append(d.Files, file{p, m.ID, len(p.ContentID) == draftFileID})
 	}
 }
 
@@ -200,7 +230,7 @@ func (d *draft) forward(ctx context.Context, m store.Message, original *message.
 		tr(ctx, "Subject", "Тема") + ": " + original.Subject + "\n" +
 		line(tr(ctx, "To", "Кому"), original.To) + line(tr(ctx, "Cc", "Копія"), original.Cc) + "\n" + plain(original) + "\n"
 	for _, p := range original.Parts {
-		d.Files = append(d.Files, file{p, m.ID})
+		d.Files = append(d.Files, file{p, m.ID, false})
 	}
 }
 
@@ -242,7 +272,7 @@ func (r *request) written(strict bool) (m message.Message, files []message.Attac
 		}
 	}
 	for _, ref := range form["keep"] {
-		a, err := r.keep(ref)
+		a, err := r.keep(m.MessageID, ref)
 		if err != nil {
 			return m, nil, err
 		}
@@ -266,7 +296,32 @@ func parseWritten(s string) (*mail.Address, bool) {
 	return a, err == nil
 }
 
-func (r *request) keep(ref string) (message.Attachment, error) {
+// draftFileID is the length of the Content-IDs that saving gives to files.
+const draftFileID = 26
+
+// keep finds a file that is already stored.
+func (r *request) keep(key, ref string) (message.Attachment, error) {
+	if id, ok := strings.CutPrefix(ref, draftFile); ok {
+		m, ok, err := r.account.Draft(r.ctx, key)
+		if err != nil {
+			return message.Attachment{}, err
+		} else if !ok {
+			return message.Attachment{}, errNotFound
+		}
+		f, err := r.account.OpenBlob(m.Blob)
+		if err != nil {
+			return message.Attachment{}, err
+		}
+		parts := message.Read(f).Parts
+		_ = f.Close()
+		i := slices.IndexFunc(parts, func(p message.Part) bool { return p.ContentID == id })
+		if i < 0 {
+			return message.Attachment{}, errNotFound
+		}
+		a, err := r.attachment(m, parts[i].Index)
+		a.ContentID = id // the page may not have heard of the last save
+		return a, err
+	}
 	idText, indexText, _ := strings.Cut(ref, "/")
 	id, err := strconv.ParseInt(idText, 10, 64)
 	index, err2 := strconv.Atoi(indexText)
@@ -279,8 +334,12 @@ func (r *request) keep(ref string) (message.Attachment, error) {
 	} else if len(list) == 0 {
 		return message.Attachment{}, errNotFound
 	}
+	return r.attachment(list[0], index)
+}
+
+func (r *request) attachment(m store.Message, index int) (message.Attachment, error) {
 	read := func(use func(message.Part, io.Reader) error) error {
-		f, err := r.account.OpenBlob(list[0].Blob)
+		f, err := r.account.OpenBlob(m.Blob)
 		if err != nil {
 			return err
 		}
@@ -288,7 +347,7 @@ func (r *request) keep(ref string) (message.Attachment, error) {
 		return message.OpenPart(f, index, use)
 	}
 	var a message.Attachment
-	err = read(func(p message.Part, _ io.Reader) error { a.Name, a.Type = p.Name, p.Type; return nil })
+	err := read(func(p message.Part, _ io.Reader) error { a.Name, a.Type = p.Name, p.Type; return nil })
 	a.WriteTo = func(w io.Writer) error {
 		return read(func(_ message.Part, content io.Reader) error { _, err := io.Copy(w, content); return err })
 	}
@@ -331,6 +390,11 @@ func (r *request) saveDraft() error {
 		_ = f.Close()
 		_ = os.Remove(f.Name())
 	}()
+	for i := range files {
+		if files[i].ContentID == "" {
+			files[i].ContentID = strings.ToLower(rand.Text())
+		}
+	}
 	if err := m.Write(f, files); err != nil {
 		return err
 	}
@@ -349,7 +413,7 @@ func (r *request) saveDraft() error {
 	}
 	var stored []file
 	for _, p := range message.Read(f).Parts {
-		stored = append(stored, file{p, id})
+		stored = append(stored, file{p, id, true})
 	}
 	r.w.Header().Set("Datastar-Mode", "replace")
 	return render(r.ctx, r.w, http.StatusOK, draftFiles(stored, tr(r.ctx, "Saved at ", "Збережено о ")+local(r.ctx, time.Now()).Format("15:04")))

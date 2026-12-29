@@ -1466,7 +1466,7 @@ func messageView(m shown) templ.Component {
 				}
 				return nil
 			})
-			templ_7745c5c3_Err = ruta.Button(ruta.ButtonProps{Icon: ruta.IconPencil, Href: fmt.Sprintf("/compose?draft=%d", m.ID)}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var68), templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ruta.Button(ruta.ButtonProps{Icon: ruta.IconPencil, Href: draftLink(m.Message)}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var68), templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

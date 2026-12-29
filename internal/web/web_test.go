@@ -335,12 +335,13 @@ func TestComposeAndSend(t *testing.T) {
 	}
 	form["keep"] = keep[1:]
 	form["text"] = []string{"Ten euros"}
+	f.submit("/draft", form, "") // the page misses the answer to this one
 	f.submit("/draft", form, "")
 	drafts := f.messages("ann@example.org", store.Drafts)
 	if len(drafts) != 1 || !drafts[0].Attachments || drafts[0].Preview != "Ten euros" {
 		t.Fatalf("drafts: %+v", drafts)
 	}
-	_, page = f.get("/compose?draft=" + num(drafts[0].ID))
+	_, page = f.get(draftLink(drafts[0]))
 	contains(t, page, "Ten euros", "note.txt", form.Get("key"))
 
 	_, page = f.submit("/send", form, "")
