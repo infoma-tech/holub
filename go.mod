@@ -1,4 +1,4 @@
-module github.com/infoma-tech/interceptor
+module github.com/infoma-tech/holub
 
 go 1.27.5
 

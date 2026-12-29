@@ -15,7 +15,7 @@ import (
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 
-	"github.com/infoma-tech/interceptor/internal/address"
+	"github.com/infoma-tech/holub/internal/address"
 )
 
 // DKIMKey signs a domain's outgoing mail.

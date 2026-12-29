@@ -10,7 +10,7 @@ import (
 	"github.com/emersion/go-imap/v2/imapserver"
 	"github.com/emersion/go-message/textproto"
 
-	"github.com/infoma-tech/interceptor/internal/store"
+	"github.com/infoma-tech/holub/internal/store"
 )
 
 // batch is how many messages are loaded from the database at a time.

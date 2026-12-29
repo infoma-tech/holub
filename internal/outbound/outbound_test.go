@@ -20,8 +20,8 @@ import (
 	"github.com/emersion/go-sasl"
 	"github.com/emersion/go-smtp"
 
-	inbound "github.com/infoma-tech/interceptor/internal/smtp"
-	"github.com/infoma-tech/interceptor/internal/store"
+	inbound "github.com/infoma-tech/holub/internal/smtp"
+	"github.com/infoma-tech/holub/internal/store"
 )
 
 func check(t *testing.T, err error) {

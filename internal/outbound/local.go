@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/infoma-tech/interceptor/internal/store"
+	"github.com/infoma-tech/holub/internal/store"
 )
 
 // deliverHere puts a message into accounts of this server. Going through the
@@ -104,7 +104,7 @@ func (q *Queue) bounce(ctx context.Context, account *store.Account, d store.Deli
 		line("Final-Recipient: rfc822; %s", f.recipient)
 		line("Action: failed")
 		line("Status: 5.0.0")
-		line("Diagnostic-Code: x-interceptor; %s", oneLine(f.err.Error()))
+		line("Diagnostic-Code: x-holub; %s", oneLine(f.err.Error()))
 	}
 	line("")
 	line("--%s", id)

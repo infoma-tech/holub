@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/infoma-tech/interceptor/internal/store"
+	"github.com/infoma-tech/holub/internal/store"
 )
 
 func TestHandler(t *testing.T) {

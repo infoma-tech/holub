@@ -6,7 +6,7 @@ import (
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapserver"
 
-	"github.com/infoma-tech/interceptor/internal/store"
+	"github.com/infoma-tech/holub/internal/store"
 )
 
 // view is a mailbox as one client knows it. Sequence numbers only make sense

@@ -1,4 +1,4 @@
-// Package config reads interceptor.yaml.
+// Package config reads holub.yaml.
 package config
 
 import (
@@ -9,7 +9,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/infoma-tech/interceptor/internal/address"
+	"github.com/infoma-tech/holub/internal/address"
 )
 
 type Config struct {

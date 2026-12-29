@@ -12,7 +12,7 @@ import (
 
 	"github.com/emersion/go-smtp"
 
-	"github.com/infoma-tech/interceptor/internal/store"
+	"github.com/infoma-tech/holub/internal/store"
 )
 
 const (

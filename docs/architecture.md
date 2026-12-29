@@ -2,7 +2,7 @@
 
 Status: draft, 2026-12-29. The libraries and the storage design were tested in [M0](spikes.md). `store`, `smtp`, `outbound`, `imap` and `discovery` are written; `web` and the sections about it, JMAP, Helm and backup are a plan.
 
-interceptor is a small self-hosted mail server in one Go binary. It does few things and does them well: receive and send mail directly, serve IMAP and JMAP, and give people a fast, good-looking web interface.
+Holub is a small self-hosted mail server in one Go binary. It does few things and does them well: receive and send mail directly, serve IMAP and JMAP, and give people a fast, good-looking web interface.
 
 ## Principles
 
@@ -11,7 +11,7 @@ interceptor is a small self-hosted mail server in one Go binary. It does few thi
 - **Standard protocols over custom ones.** IMAP and SMTP for existing clients, JMAP for new ones. No proprietary API.
 - **The web UI is a first-class client.** Designed with care, not an admin panel with a mail tab.
 
-## What interceptor is not
+## What Holub is not
 
 Not a relay, not a bulk sender, not groupware. Not highly available either: a restarting pod is a short pause, not a failover (see [Scaling](#scaling)). No Drive, video, AI agents or plugin system. No Outlook autodiscover, no POP3, no Sieve in the first release.
 
@@ -38,13 +38,13 @@ Packages around one store, all under `internal/`:
 | `discovery` | HTTP: autoconfig, Apple profile, MTA-STS policy |
 | `web` | HTTP: web interface, JMAP |
 
-Plus `address`, `config` and `cmd/interceptor` (`serve`, `admin`, `dns`, `import`, `backup`).
+Plus `address`, `config` and `cmd/holub` (`serve`, `admin`, `dns`, `import`, `backup`).
 
 The web UI calls `store` directly, not JMAP over HTTP. JMAP is a thin protocol layer over the same calls.
 
 ## Libraries
 
-interceptor writes the server logic and reuses tested protocol code:
+Holub writes the server logic and reuses tested protocol code:
 
 | Need | Library |
 |---|---|
@@ -76,14 +76,14 @@ Everything is on one volume, with a separate SQLite database for each account:
 - **Outbound queue** lives in the sender's database. At start the server reads pending entries from each account and keeps the retry schedule in memory.
 - **Durability:** WAL mode with `synchronous=FULL`; a blob is synced to disk before the row that refers to it is committed. Needs block storage; NFS is not supported.
 - **Migrations** are plain SQL files embedded in the binary. An account's database is migrated when it is first opened.
-- **Backup:** `interceptor backup` writes a consistent copy while running (`VACUUM INTO` for each database, then the blobs it refers to).
+- **Backup:** `holub backup` writes a consistent copy while running (`VACUUM INTO` for each database, then the blobs it refers to).
 
 ### Optional replication to S3
 
 After the MVP, an installation can also stream its data to S3-compatible storage, so a lost volume can be rebuilt on a new one. It is off by default, and nothing else depends on it.
 
 - Databases are replicated by [Litestream](https://litestream.io) (Apache 2.0), used as a Go library inside the binary, so there is no sidecar.
-- Litestream copies only databases. interceptor uploads message blobs itself; they never change, so each is uploaded once.
+- Litestream copies only databases. Holub uploads message blobs itself; they never change, so each is uploaded once.
 - Replication is asynchronous, about a second behind by default. Losing the volume can lose the last moments of mail, including mail already accepted, so this is disaster recovery and not failover.
 - A restore checks that every message has its blob and reports the ones that do not.
 
@@ -121,7 +121,7 @@ The account `modseq` is the JMAP state, and can serve as the IMAP CONDSTORE/QRES
 
 ## Mail flow
 
-**Inbound (port 25).** Accept only local recipients, so interceptor never sends backscatter. Check SPF, DKIM and DMARC, add `Authentication-Results`. What happens next:
+**Inbound (port 25).** Accept only local recipients, so Holub never sends backscatter. Check SPF, DKIM and DMARC, add `Authentication-Results`. What happens next:
 
 | Result | Action |
 |---|---|
@@ -136,7 +136,7 @@ Messages with more than one `From` header or address, or with lines that do not 
 
 The server answers `250` only after every recipient's copy is on disk; if one write fails it answers `4xx` and the sender retries, so a rare duplicate is possible but a loss is not.
 
-**Outbound.** Submission authenticates with an app password and checks that the sender is one of the account's addresses. interceptor signs with DKIM (ed25519 and RSA), then saves the copy in Sent and the queue entry in one transaction. The queue delivers to the recipient's MX with MTA-STS, retries for up to 5 days and sends a bounce on failure. Mail to our own domains goes straight to the accounts.
+**Outbound.** Submission authenticates with an app password and checks that the sender is one of the account's addresses. Holub signs with DKIM (ed25519 and RSA), then saves the copy in Sent and the queue entry in one transaction. The queue delivers to the recipient's MX with MTA-STS, retries for up to 5 days and sends a bounce on failure. Mail to our own domains goes straight to the accounts.
 
 - Mail programs usually upload their own copy to Sent as well. A copy with the Message-ID of a message that the server saved there within the last hour is not stored again.
 - TLS is used whenever the receiving server offers it, without checking its certificate; only an MTA-STS policy in `enforce` mode makes a verified certificate mandatory.
@@ -157,7 +157,7 @@ The part of the product people see every day, so it gets the most design attenti
 - Keyboard shortcuts, fast search, light and dark themes, works on a phone.
 - HTML mail is sanitized and shown in a sandboxed iframe; remote images load only after the reader allows them.
 - English and Ukrainian.
-- Generic components the mail UI needs (split view, list rows, address input) go into ruta, not into interceptor.
+- Generic components the mail UI needs (split view, list rows, address input) go into ruta, not into Holub.
 
 ## JMAP
 
@@ -168,15 +168,15 @@ Core, Mail and Submission, minimal and correct: `Mailbox`, `Thread`, `Email` (`g
 - Helm chart: a StatefulSet with one replica and one PVC, a LoadBalancer Service for 25, 465, 587, 993 and a ClusterIP Service for HTTP behind the ingress. Being a StatefulSet from the start, it never runs two pods on one volume and needs no migration to scale out.
 - The mail Service uses `externalTrafficPolicy: Local`: SPF needs the sender's real IP address.
 - Outgoing connections must leave from an address with matching reverse DNS that is listed in SPF.
-- TLS from a cert-manager Secret; interceptor reloads the certificate when the file changes.
-- `interceptor.yaml` from a ConfigMap. Accounts live in the database, managed in the admin UI or with `interceptor admin`.
-- `interceptor dns` prints every record to publish using the real public IP: MX, SPF, DKIM, DMARC, and with a TLS certificate also MTA-STS, autoconfig and SRV. An ingress must route HTTPS for `mta-sts.<domain>` and `autoconfig.<domain>` to port 8080. The MTA-STS policy is `enforce`, so the certificate on port 25 must be a publicly trusted one.
+- TLS from a cert-manager Secret; Holub reloads the certificate when the file changes.
+- `holub.yaml` from a ConfigMap. Accounts live in the database, managed in the admin UI or with `holub admin`.
+- `holub dns` prints every record to publish using the real public IP: MX, SPF, DKIM, DMARC, and with a TLS certificate also MTA-STS, autoconfig and SRV. An ingress must route HTTPS for `mta-sts.<domain>` and `autoconfig.<domain>` to port 8080. The MTA-STS policy is `enforce`, so the certificate on port 25 must be a publicly trusted one.
 - Static distroless image, non-root, read-only root filesystem.
 - Apple profiles are served with `Content-Type: application/x-apple-aspen-config`, so iOS installs them.
 
 ## Migration
 
-`interceptor import imap://…` copies mailboxes with flags from a running server. Moving over: import, switch MX, run the import again for the remainder.
+`holub import imap://…` copies mailboxes with flags from a running server. Moving over: import, switch MX, run the import again for the remainder.
 
 ## Later, if needed
 

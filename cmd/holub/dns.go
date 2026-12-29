@@ -6,11 +6,11 @@ import (
 	"io"
 	"strings"
 
-	"github.com/infoma-tech/interceptor/internal/address"
-	"github.com/infoma-tech/interceptor/internal/config"
-	"github.com/infoma-tech/interceptor/internal/discovery"
-	"github.com/infoma-tech/interceptor/internal/smtp"
-	"github.com/infoma-tech/interceptor/internal/store"
+	"github.com/infoma-tech/holub/internal/address"
+	"github.com/infoma-tech/holub/internal/config"
+	"github.com/infoma-tech/holub/internal/discovery"
+	"github.com/infoma-tech/holub/internal/smtp"
+	"github.com/infoma-tech/holub/internal/store"
 )
 
 // printDNS writes the records for a domain in zone file format.

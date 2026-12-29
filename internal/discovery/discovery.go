@@ -14,8 +14,8 @@ import (
 	"strings"
 	"text/template"
 
-	"github.com/infoma-tech/interceptor/internal/address"
-	"github.com/infoma-tech/interceptor/internal/store"
+	"github.com/infoma-tech/holub/internal/address"
+	"github.com/infoma-tech/holub/internal/store"
 )
 
 type Handler struct {
@@ -140,7 +140,7 @@ var profileXML = parse(`<?xml version="1.0" encoding="UTF-8"?>
 <dict>
   <key>PayloadType</key><string>Configuration</string>
   <key>PayloadVersion</key><integer>1</integer>
-  <key>PayloadIdentifier</key><string>interceptor.{{x .ID}}</string>
+  <key>PayloadIdentifier</key><string>holub.{{x .ID}}</string>
   <key>PayloadUUID</key><string>{{x .ID}}</string>
   <key>PayloadDisplayName</key><string>{{x .Address}}</string>
   <key>PayloadContent</key>
@@ -148,7 +148,7 @@ var profileXML = parse(`<?xml version="1.0" encoding="UTF-8"?>
     <dict>
       <key>PayloadType</key><string>com.apple.mail.managed</string>
       <key>PayloadVersion</key><integer>1</integer>
-      <key>PayloadIdentifier</key><string>interceptor.{{x .ID}}.mail</string>
+      <key>PayloadIdentifier</key><string>holub.{{x .ID}}.mail</string>
       <key>PayloadUUID</key><string>{{x .ID}}</string>
       <key>PayloadDisplayName</key><string>{{x .Address}}</string>
       <key>EmailAccountType</key><string>EmailTypeIMAP</string>

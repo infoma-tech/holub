@@ -9,8 +9,8 @@ import (
 
 	"github.com/emersion/go-msgauth/dkim"
 
-	"github.com/infoma-tech/interceptor/internal/config"
-	"github.com/infoma-tech/interceptor/internal/store"
+	"github.com/infoma-tech/holub/internal/config"
+	"github.com/infoma-tech/holub/internal/store"
 )
 
 // The printed DNS records must verify what the stored keys sign.

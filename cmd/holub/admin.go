@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/infoma-tech/interceptor/internal/store"
+	"github.com/infoma-tech/holub/internal/store"
 )
 
 // admin edits the control database directly. A running server reads it for

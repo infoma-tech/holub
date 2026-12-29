@@ -17,7 +17,7 @@ import (
 	"github.com/emersion/go-msgauth/dmarc"
 	"golang.org/x/net/publicsuffix"
 
-	"github.com/infoma-tech/interceptor/internal/address"
+	"github.com/infoma-tech/holub/internal/address"
 )
 
 // maxSignatures is how many DKIM signatures of a message are checked.

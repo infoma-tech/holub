@@ -14,8 +14,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/infoma-tech/interceptor/internal/imap"
-	"github.com/infoma-tech/interceptor/internal/store"
+	"github.com/infoma-tech/holub/internal/imap"
+	"github.com/infoma-tech/holub/internal/store"
 )
 
 func main() {

@@ -20,9 +20,9 @@ import (
 
 	"github.com/emersion/go-smtp"
 
-	"github.com/infoma-tech/interceptor/internal/address"
-	inbound "github.com/infoma-tech/interceptor/internal/smtp"
-	"github.com/infoma-tech/interceptor/internal/store"
+	"github.com/infoma-tech/holub/internal/address"
+	inbound "github.com/infoma-tech/holub/internal/smtp"
+	"github.com/infoma-tech/holub/internal/store"
 )
 
 // Sender talks to the mail servers of other domains.

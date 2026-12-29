@@ -2,7 +2,7 @@
 
 Status: draft, 2026-12-29.
 
-The MVP is reached when one domain runs on interceptor day to day: mail arrives and leaves directly, phones and desktop clients work over IMAP, and the web interface is pleasant enough that nobody needs another client at a desk.
+The MVP is reached when one domain runs on Holub day to day: mail arrives and leaves directly, phones and desktop clients work over IMAP, and the web interface is pleasant enough that nobody needs another client at a desk.
 
 ## Milestones
 
@@ -21,7 +21,7 @@ Verdicts and measurements: [spikes.md](spikes.md).
 
 - `store` with one SQLite database per account: mailboxes, messages, change log, search.
 - `smtp` inbound on port 25 with SPF, DKIM, DMARC.
-- `interceptor admin` (domain with its DKIM keys, account, alias, app password) and `interceptor dns`.
+- `holub admin` (domain with its DKIM keys, account, alias, app password) and `holub dns`.
 
 **Done when:** mail from Gmail arrives with correct authentication results, and forged mail is refused or goes to Junk.
 
@@ -45,16 +45,16 @@ Verdicts and measurements: [spikes.md](spikes.md).
 ### M4. JMAP and deployment
 
 - JMAP Core, Mail, Submission over `store`.
-- Helm chart, certificate reload, `interceptor backup`, `interceptor import`.
+- Helm chart, certificate reload, `holub backup`, `holub import`.
 
-**Done when:** a fresh cluster goes from `helm install` to working mail by following the README, a backup restores on a new volume, and an existing mailbox moves over with `interceptor import`.
+**Done when:** a fresh cluster goes from `helm install` to working mail by following the README, a backup restores on a new volume, and an existing mailbox moves over with `holub import`.
 
 ## After the MVP
 
 ### M5. Scale out
 
 - Routing between pods: IMAP, submission and HTTP proxying, internal delivery, copies of `control.db`.
-- `interceptor admin` command to move an account to another shard.
+- `holub admin` command to move an account to another shard.
 
 **Done when:** a three-pod installation serves accounts on every shard through one address, and an account moves between shards without losing mail.
 

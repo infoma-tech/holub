@@ -1,4 +1,4 @@
-// Command interceptor is a self-hosted mail server.
+// Command holub is a self-hosted mail server.
 package main
 
 import (
@@ -10,11 +10,11 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/infoma-tech/interceptor/internal/config"
-	"github.com/infoma-tech/interceptor/internal/store"
+	"github.com/infoma-tech/holub/internal/config"
+	"github.com/infoma-tech/holub/internal/store"
 )
 
-const usage = `usage: interceptor [-config file] <command>
+const usage = `usage: holub [-config file] <command>
 
   serve                          run the server
   dns <domain>                   print the DNS records to publish
@@ -34,7 +34,7 @@ const usage = `usage: interceptor [-config file] <command>
 var errUsage = errors.New("unknown command")
 
 func main() {
-	file := flag.String("config", "/etc/interceptor/interceptor.yaml", "configuration file")
+	file := flag.String("config", "/etc/holub/holub.yaml", "configuration file")
 	flag.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 	flag.Parse()
 
@@ -46,7 +46,7 @@ func main() {
 		os.Exit(2)
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "interceptor:", err)
+		fmt.Fprintln(os.Stderr, "holub:", err)
 		os.Exit(1)
 	}
 }

@@ -14,12 +14,12 @@ import (
 
 	"golang.org/x/net/netutil"
 
-	"github.com/infoma-tech/interceptor/internal/config"
-	"github.com/infoma-tech/interceptor/internal/discovery"
-	"github.com/infoma-tech/interceptor/internal/imap"
-	"github.com/infoma-tech/interceptor/internal/outbound"
-	"github.com/infoma-tech/interceptor/internal/smtp"
-	"github.com/infoma-tech/interceptor/internal/store"
+	"github.com/infoma-tech/holub/internal/config"
+	"github.com/infoma-tech/holub/internal/discovery"
+	"github.com/infoma-tech/holub/internal/imap"
+	"github.com/infoma-tech/holub/internal/outbound"
+	"github.com/infoma-tech/holub/internal/smtp"
+	"github.com/infoma-tech/holub/internal/store"
 )
 
 const (

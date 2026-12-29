@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/infoma-tech/interceptor/internal/address"
-	"github.com/infoma-tech/interceptor/internal/store"
+	"github.com/infoma-tech/holub/internal/address"
+	"github.com/infoma-tech/holub/internal/store"
 )
 
 // policy is an MTA-STS policy (RFC 8461). With it a domain can ask that its mail
