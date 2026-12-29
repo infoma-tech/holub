@@ -5,7 +5,7 @@ Status: done, 2026-12-29. The code is in `spikes/` and is throwaway: nothing in 
 | Question | Verdict |
 |---|---|
 | Is `go-imap/v2` good enough for the IMAP server? | **Keep** |
-| Do mox's `spf`, `dkim` and `dmarc` work as libraries? | **Keep** |
+| Which libraries check SPF, DKIM and DMARC? | **`go-msgauth` and `blitiri.com.ar/go/spf`** |
 | Does one SQLite database per account hold up? | **Keep**, with a small page cache and idle databases closed |
 
 ## IMAP: `go-imap/v2`
@@ -39,15 +39,13 @@ imaptest host=127.0.0.1 port=1143 user=user1 pass=pass test=src/tests
 imaptest host=127.0.0.1 port=1143 user=user%d users=2 pass=pass mbox=src/tests/default.mbox clients=20 secs=25
 ```
 
-## Mail authentication: mox packages
+## Mail authentication: `go-msgauth` and `blitiri.com.ar/go/spf`
 
-- **Interoperability.** dkimpy, an unrelated implementation, verifies what mox signs, and mox verifies what dkimpy signs, with RSA and Ed25519. Both reject a changed body.
-- **Policy.** `spikes/mailauth/main_test.go` covers mail sent directly, forwarded, and altered. Only altered mail from a foreign server is refused under `p=reject`.
-- **Real messages.** Nine messages from mox's test data were checked against today's DNS. The four whose signing keys are still published all pass DKIM (Outlook, Yahoo and two from Microsoft), and dkimpy agrees on each. The other five cannot be verified any more, because the senders have since revoked, removed or replaced the keys.
+The spike first tested mox's packages. They work, but we decided not to depend on mox, so `internal/smtp` uses these two libraries, and the checks were repeated with them.
 
-For one of the four, `parse3.eml`, the server that first received it had recorded a failed signature. mox and dkimpy both find it valid.
-
-To repeat: `go run ./spikes/mailauth message.eml…`. It needs messages with a `Received-SPF` header and access to `dns.google`.
+- **Interoperability.** Messages signed by dkimpy, an unrelated implementation, verify with RSA and Ed25519, and a changed body does not. This is a test in `internal/smtp`.
+- **Real messages.** Nine messages from mox's test data were checked against today's DNS. The four whose signing keys are still published all pass DKIM (Outlook, Yahoo and two from Microsoft). mox and dkimpy agree on each. The other five cannot be verified any more, because the senders have since revoked, removed or replaced the keys.
+- **Search domains.** Go's resolver tries names within the search domains of `resolv.conf` first, and Kubernetes sets several. All lookups therefore use absolute names.
 
 Not covered: mail received live over SMTP. That is the M1 exit criterion.
 

@@ -13,15 +13,15 @@ Verdicts and measurements: [spikes.md](spikes.md).
 - Repository, `make check`, CI.
 - `go-imap/v2` server over an in-memory store, tested with `imaptest`.
 - Storage: 1,000 account databases in one process under concurrent delivery and search; record throughput, memory and open files.
-- mox `spf`, `dkim`, `dmarc` used as libraries on a set of real messages.
+- SPF, DKIM and DMARC libraries on a set of real messages.
 
 **Done when:** each spike has a written keep-or-replace verdict.
 
-### M1. Receive
+### M1. Receive (code done, waiting for a test domain)
 
 - `store` with one SQLite database per account: mailboxes, messages, change log, search.
 - `smtp` inbound on port 25 with SPF, DKIM, DMARC.
-- `interceptor admin` (domain, account, alias, DKIM key) and `interceptor dns`.
+- `interceptor admin` (domain with its DKIM keys, account, alias) and `interceptor dns`.
 
 **Done when:** mail from Gmail arrives with correct authentication results, and forged mail is refused or goes to Junk.
 

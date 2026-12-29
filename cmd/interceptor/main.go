@@ -1,0 +1,74 @@
+// Command interceptor is a self-hosted mail server.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/infoma-tech/interceptor/internal/config"
+	"github.com/infoma-tech/interceptor/internal/store"
+)
+
+const usage = `usage: interceptor [-config file] <command>
+
+  serve                          run the server
+  dns <domain>                   print the DNS records to publish
+
+  admin domain add <domain>      serve a domain and create its DKIM keys
+  admin domain list
+  admin account add <address>    create an account
+  admin account list
+  admin alias add <alias> <address>
+  admin alias remove <alias>
+  admin alias list
+`
+
+var errUsage = errors.New("unknown command")
+
+func main() {
+	file := flag.String("config", "/etc/interceptor/interceptor.yaml", "configuration file")
+	flag.Usage = func() { fmt.Fprint(os.Stderr, usage) }
+	flag.Parse()
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	err := run(ctx, *file, flag.Args())
+	if errors.Is(err, errUsage) {
+		flag.Usage()
+		os.Exit(2)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "interceptor:", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, file string, args []string) (err error) {
+	if len(args) == 0 {
+		return errUsage
+	}
+	c, err := config.Load(file)
+	if err != nil {
+		return err
+	}
+	st, err := store.Open(ctx, c.DataDir)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, st.Close()) }()
+
+	switch command, rest := args[0], args[1:]; {
+	case command == "serve" && len(rest) == 0:
+		return serve(ctx, c, st)
+	case command == "dns" && len(rest) == 1:
+		return printDNS(ctx, os.Stdout, c, st, rest[0])
+	case command == "admin":
+		return admin(ctx, os.Stdout, st, rest)
+	}
+	return errUsage
+}

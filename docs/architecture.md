@@ -1,6 +1,6 @@
 # Architecture
 
-Status: draft, 2026-12-29. The libraries and the storage design were tested in [M0](spikes.md); the server itself is not written yet.
+Status: draft, 2026-12-29. The libraries and the storage design were tested in [M0](spikes.md). `store` and the receiving half of `smtp` are written; the rest is a plan.
 
 interceptor is a small self-hosted mail server in one Go binary. It does few things and does them well: receive and send mail directly, serve IMAP and JMAP, and give people a fast, good-looking web interface.
 
@@ -27,7 +27,7 @@ Not a relay, not a bulk sender, not groupware. Not highly available either: a re
                   remote MX
 ```
 
-Five packages around one store:
+Five packages around one store, all under `internal/`:
 
 | Package | Role |
 |---|---|
@@ -37,7 +37,7 @@ Five packages around one store:
 | `imap` | IMAP server over `store` |
 | `web` | HTTP: web interface, JMAP, autoconfig, Apple profile, MTA-STS policy |
 
-Plus `config` and `cmd/interceptor` (`serve`, `admin`, `dns`, `import`, `backup`).
+Plus `address`, `config` and `cmd/interceptor` (`serve`, `admin`, `dns`, `import`, `backup`).
 
 The web UI calls `store` directly, not JMAP over HTTP. JMAP is a thin protocol layer over the same calls.
 
@@ -47,16 +47,16 @@ interceptor writes the server logic and reuses tested protocol code:
 
 | Need | Library |
 |---|---|
-| SPF, DKIM, DMARC, MTA-STS, DNS | `github.com/mjl-/mox/{spf,dkim,dmarc,mtasts,dns}` (MIT, usable without the rest of mox), wrapped behind our own small interface |
-| Outbound SMTP client | `github.com/mjl-/mox/smtpclient` |
-| SMTP and IMAP server framing | `github.com/emersion/go-smtp`, `github.com/emersion/go-imap/v2` |
+| DKIM, reading DMARC records | `github.com/emersion/go-msgauth` |
+| SPF | `blitiri.com.ar/go/spf` |
+| SMTP and IMAP servers, SMTP client | `github.com/emersion/go-smtp`, `github.com/emersion/go-imap/v2` |
 | Storage | `modernc.org/sqlite` (pure Go, static binary) |
 | UI | `github.com/a-h/templ`, `github.com/infoma-tech/ruta` (Datastar included) |
 | HTML mail sanitizing | `github.com/microcosm-cc/bluemonday` |
 
 `go-imap/v2` is still beta, and its server has no CONDSTORE or QRESYNC. Mail clients work without them, only with slower resync of large mailboxes, so the MVP leaves them out. It passed `imaptest` well enough to build on (see [M0 spikes](spikes.md)).
 
-The mox packages above do not pull in mox's store or server. `dkim` and `dmarc` do include the Public Suffix List (MPL 2.0), so its notice ships with the binary.
+No code comes from mox; it is an example to learn from, not a dependency. We write DMARC evaluation and MTA-STS ourselves. DMARC needs the Public Suffix List (MPL 2.0), which `golang.org/x/net/publicsuffix` embeds, so its notice ships with the binary.
 
 ## Storage
 
@@ -120,7 +120,20 @@ The account `modseq` is the JMAP state, and can serve as the IMAP CONDSTORE/QRES
 
 ## Mail flow
 
-**Inbound (port 25).** Accept only local recipients, so interceptor never sends backscatter. Check SPF, DKIM and DMARC, add `Authentication-Results`. DMARC `reject` failures are refused; `quarantine` goes to Junk; the rest to INBOX. The server answers `250` only after every recipient's copy is on disk; if one write fails it answers `4xx` and the sender retries, so a rare duplicate is possible but a loss is not.
+**Inbound (port 25).** Accept only local recipients, so interceptor never sends backscatter. Check SPF, DKIM and DMARC, add `Authentication-Results`. What happens next:
+
+| Result | Action |
+|---|---|
+| DMARC passes | INBOX |
+| DMARC fails, policy `reject` | refused |
+| DMARC fails, policy `quarantine` | Junk |
+| DMARC cannot be decided because a DNS lookup failed | Junk |
+| No policy applies, and neither SPF nor DKIM passes for any domain | Junk |
+| Anything else | INBOX |
+
+Messages with more than one `From` header or address, or with lines that do not end in CRLF, are refused. An `Authentication-Results` header that claims to be ours is removed before we add the real one.
+
+The server answers `250` only after every recipient's copy is on disk; if one write fails it answers `4xx` and the sender retries, so a rare duplicate is possible but a loss is not.
 
 **Outbound.** Submission authenticates with a password or app password and checks that the sender is one of the account's addresses. interceptor signs with DKIM (ed25519 and RSA), then saves the copy in Sent and the queue entry in one transaction. The queue delivers to the recipient's MX with MTA-STS, retries for up to 5 days and sends a bounce on failure.
 
@@ -148,7 +161,7 @@ Core, Mail and Submission, minimal and correct: `Mailbox`, `Thread`, `Email` (`g
 - Outgoing connections must leave from an address with matching reverse DNS that is listed in SPF.
 - TLS from a cert-manager Secret; interceptor reloads the certificate when the file changes.
 - `interceptor.yaml` from a ConfigMap. Accounts live in the database, managed in the admin UI or with `interceptor admin`.
-- `interceptor dns` prints every record to publish (MX, SPF, DKIM, DMARC, MTA-STS, autoconfig, SRV) using the real public IP.
+- `interceptor dns` prints every record to publish using the real public IP: MX, SPF, DKIM and DMARC now; MTA-STS, autoconfig and SRV together with the features they announce.
 - Static distroless image, non-root, read-only root filesystem.
 - Apple profiles are served with `Content-Type: application/x-apple-aspen-config`, so iOS installs them.
 
