@@ -154,11 +154,14 @@ type Mail struct {
 	Account    int64
 	Sender     string
 	Recipients []string // checked with CheckRecipient
+	// Stored says that the message is in the account already. Then no copy goes
+	// to Sent, and it may be sent more than once.
+	Stored bool
 }
 
-const viaWeb = "HTTP"
+const viaHTTP = "HTTP"
 
-// Submit sends a message that the user wrote here and not in a mail program. If
+// Submit sends a message that the user wrote here or sent over JMAP. If
 // the message is refused, the error is an *smtp.SMTPError, and if it was sent
 // before, store.ErrSent.
 func (sub *Submission) Submit(m Mail, write func(io.Writer) error) error {
@@ -181,7 +184,7 @@ func (sub *Submission) Submit(m Mail, write func(io.Writer) error) error {
 	if size > maxMessage {
 		return refuse(552, smtp.EnhancedCode{5, 3, 4}, "The message is too large")
 	}
-	return sub.submit(sub.Log, m, viaWeb, f, size)
+	return sub.submit(sub.Log, m, viaHTTP, f, size)
 }
 
 func (sub *Submission) submit(log *slog.Logger, m Mail, protocol string, f *os.File, size int64) error {
@@ -221,14 +224,17 @@ func (sub *Submission) submit(log *slog.Logger, m Mail, protocol string, f *os.F
 		return tryLater()
 	}
 	defer release()
-	err = account.Submit(ctx, store.Submission{
+	out := store.Submission{
 		ID:         id,
-		Copy:       io.MultiReader(bytes.NewReader(header), body()),
 		Message:    io.MultiReader(strings.NewReader(signatures), bytes.NewReader(public), body()),
 		Sender:     m.Sender,
 		Recipients: m.Recipients,
-		Draft:      protocol == viaWeb,
-	})
+		Draft:      protocol == viaHTTP && !m.Stored,
+	}
+	if !m.Stored {
+		out.Copy = io.MultiReader(bytes.NewReader(header), body())
+	}
+	err = account.Submit(ctx, out)
 	if errors.Is(err, store.ErrSent) {
 		return err
 	} else if err != nil {

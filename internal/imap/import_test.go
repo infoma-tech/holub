@@ -18,12 +18,13 @@ func TestImport(t *testing.T) {
 	ctx := t.Context()
 	c := from.login(t, nil)
 	check(t, c.Create("Work/Bills", nil).Wait())
+	check(t, from.account.CreateMailbox(ctx, "Робота & R&D"))
 	selectBox(t, c, "INBOX")
 	_, err := c.Copy(imap.UIDSetNum(1), "Work/Bills").Wait()
 	check(t, err)
 	date := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
 	for _, m := range []struct{ path, raw, flag string }{
-		{"Sent", "Subject: no id\r\n\r\nmine", `\Answered`}, {"Work/Bills", "Message-ID: <3@x>\r\nSubject: bill\r\n\r\npay", "$label"}, {"Trash", "Message-ID: <4@x>\r\n\r\ngone", `\Deleted`}} {
+		{"Sent", "Subject: no id\r\n\r\nmine", `\Answered`}, {"Work/Bills", "Message-ID: <3@x>\r\nSubject: bill\r\n\r\npay", "$label"}, {"Робота & R&D", "Subject: names\r\n\r\nx", `\Seen`}, {"Trash", "Message-ID: <4@x>\r\n\r\ngone", `\Deleted`}} {
 		_, _, err := from.account.Append(ctx, m.path, strings.NewReader(m.raw), []string{m.flag}, date)
 		check(t, err)
 	}
@@ -34,7 +35,7 @@ func TestImport(t *testing.T) {
 		return lines
 	}
 	lines := run()
-	if !slices.Contains(lines, "Work/Bills -> Work/Bills: 1 new, 1 already here") || !slices.Contains(lines, "Sent -> Sent: 1 new, 0 already here") {
+	if !slices.Contains(lines, "Work/Bills -> Work/Bills: 1 new, 1 already here") || !slices.Contains(lines, "Sent -> Sent: 1 new, 0 already here") || !slices.Contains(lines, "Робота & R&D -> Робота & R&D: 1 new, 0 already here") {
 		t.Errorf("first import: %q", lines)
 	}
 	bills, err := to.account.Mailbox(ctx, "Work/Bills")

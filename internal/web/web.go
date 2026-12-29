@@ -28,6 +28,7 @@ import (
 
 	"github.com/infoma-tech/holub/internal/config"
 	"github.com/infoma-tech/holub/internal/discovery"
+	"github.com/infoma-tech/holub/internal/jmap"
 	"github.com/infoma-tech/holub/internal/smtp"
 	"github.com/infoma-tech/holub/internal/store"
 )
@@ -76,6 +77,7 @@ func (h *Handler) Server() *http.Server {
 func (h *Handler) routes() http.Handler {
 	mux := http.NewServeMux()
 	(&discovery.Handler{Hostname: h.Config.Hostname, Store: h.Store, Log: h.Log}).Register(mux)
+	(&jmap.Handler{Store: h.Store, Log: h.Log, Submission: h.Submission, Stop: h.stop}).Register(mux)
 	mux.Handle(ruta.AssetPrefix, http.StripPrefix(ruta.AssetPrefix, ruta.Assets()))
 	mux.HandleFunc("GET /assets/{file}", serveAsset)
 	mux.HandleFunc("GET /login", h.loginPage)

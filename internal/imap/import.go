@@ -34,6 +34,13 @@ type source struct {
 // is logged in. It changes nothing there. What the account already has is left
 // out, so it can run again for the mail that came later.
 func Import(ctx context.Context, c *imapclient.Client, a *store.Account, report func(string)) error {
+	// The library gets the names of mailboxes wrong with servers that know
+	// IMAP4rev2. Without it, it uses the older encoding, which they all take.
+	// Asking once more makes sure that no answer is on its way to undo this.
+	if _, err := c.Capability().Wait(); err != nil {
+		return fmt.Errorf("capabilities: %w", err)
+	}
+	delete(c.Caps(), imap.CapIMAP4rev2)
 	list, err := c.List("", "*", nil).Collect()
 	if err != nil {
 		return fmt.Errorf("list mailboxes: %w", err)
