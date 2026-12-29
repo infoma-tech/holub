@@ -46,6 +46,3 @@ The MVP is reached when one domain runs on interceptor day to day: mail arrives 
 
 **Done when:** a fresh cluster goes from `helm install` to working mail by following the README, a database backup restores into a new cluster, and an existing mailbox moves over with `interceptor import`.
 
-## Open questions
-
-- Public repository from the start (like ruta) or after M3.
