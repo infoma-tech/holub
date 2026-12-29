@@ -76,6 +76,17 @@ Everything is on one volume, with a separate SQLite database for each account:
 - **Migrations** are plain SQL files embedded in the binary. An account's database is migrated when it is first opened.
 - **Backup:** `interceptor backup` writes a consistent copy while running (`VACUUM INTO` for each database, then the blobs it refers to).
 
+### Optional replication to S3
+
+After the MVP, an installation can also stream its data to S3-compatible storage, so a lost volume can be rebuilt on a new one. It is off by default, and nothing else depends on it.
+
+- Databases are replicated by [Litestream](https://litestream.io) (Apache 2.0), used as a Go library inside the binary, so there is no sidecar.
+- Litestream copies only databases. interceptor uploads message blobs itself; they never change, so each is uploaded once.
+- Replication is asynchronous, about a second behind by default. Losing the volume can lose the last moments of mail, including mail already accepted, so this is disaster recovery and not failover.
+- A restore checks that every message has its blob and reports the ones that do not.
+
+Still to measure: how many account databases one process can replicate, and what the S3 requests cost.
+
 ## Scaling
 
 **First, one bigger pod.** Accounts are independent, so load spreads over CPU cores and the disk without locks between them. This should be enough for most installations; M0 measures where it ends.
@@ -94,7 +105,7 @@ LoadBalancer ─┼──▶ pod 1: copy of control.db, accounts C, D
 - Moving an account means pausing it, copying its directory and changing its shard.
 - Pods authenticate to each other with a shared secret over TLS.
 
-There is no external database, cache or consensus system at any size. The price is that a shard's accounts are unavailable while its pod restarts. Incoming mail for them is not lost, because sending servers retry. Surviving the loss of a node depends on the volume being replicated storage.
+There is no external database, cache or consensus system at any size. The price is that a shard's accounts are unavailable while its pod restarts. Incoming mail for them is not lost, because sending servers retry. Surviving the loss of a node depends on the volume being replicated storage, or on restoring from the optional S3 copy.
 
 **What the MVP builds:** the per-account layout, the `shard` column and a rule that no query spans two accounts. Routing between pods comes after the MVP; until then the chart rejects more than one replica.
 

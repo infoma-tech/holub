@@ -55,3 +55,10 @@ The MVP is reached when one domain runs on interceptor day to day: mail arrives 
 - `interceptor admin` command to move an account to another shard.
 
 **Done when:** a three-pod installation serves accounts on every shard through one address, and an account moves between shards without losing mail.
+
+### M6. Replication to S3 (optional feature)
+
+- Measure Litestream as a library with 1,000 account databases: memory, CPU, S3 requests.
+- Database replication, blob upload, and restore onto an empty volume.
+
+**Done when:** after the volume is deleted, the server comes back from S3 with everything except at most the last few seconds, and reports any message it could not restore.
