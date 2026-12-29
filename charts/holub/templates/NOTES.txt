@@ -1,0 +1,20 @@
+{{- $run := printf "kubectl -n %s exec %s-0 -- holub" .Release.Namespace (include "holub.name" .) -}}
+Holub is starting. Next, for each mail domain:
+
+  {{ $run }} admin domain add example.org
+  {{ $run }} dns example.org        # the DNS records to publish
+
+And for each person, starting with yourself:
+
+  {{ $run }} admin account add ann@example.org
+  {{ $run }} admin account grant ann@example.org       # may administer the server
+  {{ $run }} admin account password ann@example.org    # for https://{{ include "holub.host" . }}
+{{- if not (include "holub.tlsSecret" .) }}
+
+WARNING: there is no certificate for mail (tls.secretName or tls.issuerRef), so
+mail programs cannot log in and mail arrives unencrypted.
+{{- end }}
+{{- if and .Values.ingress.enabled (not .Values.domains) }}
+
+"domains" is empty, so mta-sts.<domain> and autoconfig.<domain> do not work yet.
+{{- end }}

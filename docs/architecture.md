@@ -1,6 +1,6 @@
 # Architecture
 
-Status: draft, 2026-12-29. The libraries and the storage design were tested in [M0](spikes.md). Everything up to M3 is written, with the web interface; JMAP, Helm, backup and scaling out are a plan.
+Status: draft, 2026-12-29. The libraries and the storage design were tested in [M0](spikes.md). Everything up to M4 is written; scaling out and replication to S3 are a plan.
 
 Holub is a small self-hosted mail server in one Go binary. It does few things and does them well: receive and send mail directly, serve IMAP and JMAP, and give people a fast, good-looking web interface.
 
@@ -36,10 +36,11 @@ Packages around one store, all under `internal/`:
 | `outbound` | Durable queue and delivery to remote MX hosts, retries, bounces |
 | `imap` | IMAP server over `store`. Each session keeps its own list of the open mailbox and follows the change log, so sessions share no state |
 | `discovery` | HTTP: autoconfig, Apple profile, MTA-STS policy |
-| `web` | HTTP: web interface, later JMAP |
+| `web` | HTTP: web interface |
+| `jmap` | HTTP: JMAP |
 | `message` | Reads and writes messages: text, HTML, attachments. Makes HTML mail safe to show |
 
-Plus `address`, `config` and `cmd/holub` (`serve`, `admin`, `dns`, `import`, `backup`).
+Plus `address`, `config` and `cmd/holub` (`serve`, `admin`, `dns`, `import`, `backup`, `restore`).
 
 The web UI calls `store` directly, not JMAP over HTTP. JMAP is a thin protocol layer over the same calls.
 
@@ -76,7 +77,8 @@ Everything is on one volume, with a separate SQLite database for each account:
 - **Outbound queue** lives in the sender's database. At start the server reads pending entries from each account and keeps the retry schedule in memory.
 - **Durability:** WAL mode with `synchronous=FULL`; a blob is synced to disk before the row that refers to it is committed. Needs block storage; NFS is not supported.
 - **Migrations** are plain SQL files embedded in the binary. An account's database is migrated when it is first opened.
-- **Backup:** `holub backup` writes a consistent copy while running (`VACUUM INTO` for each database, then the blobs it refers to).
+- **Backup:** `holub backup` writes a tar to standard output while the server runs: for each account a snapshot of the database (`VACUUM INTO`) and every raw message it refers to. Each account is consistent in itself. The last entry is `control.db`, so a backup that was cut off is recognized.
+- **Restore:** `holub restore` reads a backup into an empty installation. It checks every message against its hash and puts everything aside; the next start of the server takes it. So nothing has to be stopped or mounted by hand.
 
 ### Optional replication to S3
 
@@ -168,14 +170,23 @@ With 100,000 messages in one mailbox the list takes about 40 ms and an open thre
 
 ## JMAP
 
-Core, Mail and Submission, minimal and correct: `Mailbox`, `Thread`, `Email` (`get`, `query`, `changes`, `set`, `import`), `Identity`, `EmailSubmission`, blob upload and download, EventSource push. App-password authentication. More methods only when a real client needs them.
+Core, Mail and Submission, minimal and correct: `Mailbox`, `Thread`, `Email` (`get`, `query`, `changes`, `set`, `import`), `Identity`, `EmailSubmission`, blob upload and download, EventSource push. Login with an app password (HTTP Basic). More methods only when a real client needs them.
+
+- The state of every type is the account's `modseq`, so `changes` reads the same change log as IMAP.
+- A message is in one mailbox (`maxMailboxesPerEmail` is 1).
+- The content behind an id never changes. So every save of a draft makes a new message, also in the web interface.
+- `queryChanges` always answers `cannotCalculateChanges`; the client asks again. A query is fast enough.
+- A submission goes to the queue at once and cannot be taken back, so the server keeps no list of them. The client moves the message to Sent itself.
+- Files that were uploaded and not used are deleted after a day.
+- No CORS headers: a web client on another site cannot use it.
 
 ## Deployment
 
 - Helm chart: a StatefulSet with one replica and one PVC, a LoadBalancer Service for 25, 465, 587, 993 and a ClusterIP Service for HTTP behind the ingress. Being a StatefulSet from the start, it never runs two pods on one volume and needs no migration to scale out.
 - The mail Service uses `externalTrafficPolicy: Local`: SPF needs the sender's real IP address.
 - Outgoing connections must leave from an address with matching reverse DNS that is listed in SPF.
-- TLS from a cert-manager Secret; Holub reloads the certificate when the file changes.
+- The web interface may have another name than the MX host (`http.hostname`), because an ingress usually has its own IP address. DNS records for HTTPS point there.
+- TLS from a Secret, made by hand or by cert-manager; Holub reloads the certificate when the file changes.
 - `holub.yaml` from a ConfigMap. Accounts live in the database, managed in the admin UI or with `holub admin`.
 - `holub dns` prints every record to publish using the real public IP: MX, SPF, DKIM, DMARC, and with a TLS certificate also MTA-STS, autoconfig and SRV. An ingress must route HTTPS for `mta-sts.<domain>` and `autoconfig.<domain>` to port 8080. The MTA-STS policy is `enforce`, so the certificate on port 25 must be a publicly trusted one.
 - Static distroless image, non-root, read-only root filesystem.
@@ -183,7 +194,9 @@ Core, Mail and Submission, minimal and correct: `Mailbox`, `Thread`, `Email` (`g
 
 ## Migration
 
-`holub import imap://…` copies mailboxes with flags from a running server. Moving over: import, switch MX, run the import again for the remainder.
+`holub import` copies mailboxes with flags and dates from a running IMAP server, and changes nothing there. It keeps no state: a message with a Message-ID and size that the account already has is left out. Moving over: import, switch MX, run the import again for the remainder. A message that was deleted here in the meantime comes back with the next import.
+
+Mailboxes with a special purpose go to ours, by their attribute or else by common names. "All mail" goes last, so only what no folder has ends up in Archive.
 
 ## Later, if needed
 

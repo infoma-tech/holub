@@ -1,0 +1,20 @@
+{{- if not .Values.publicIPs }}{{ fail "publicIPs: at least one address is required" }}{{ end -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "holub.name" . }}
+  labels: {{- include "holub.labels" . | nindent 4 }}
+data:
+  holub.yaml: |
+    hostname: {{ required "hostname: the public name of the server is required" .Values.hostname | quote }}
+    publicIPs: {{ toJson .Values.publicIPs }}
+    dataDir: /data
+    {{- if include "holub.tlsSecret" . }}
+    tls: {cert: /tls/tls.crt, key: /tls/tls.key}
+    {{- end }}
+    # High ports, so that the container needs no privileges. The Service has the
+    # real ones.
+    smtp: {listen: ":2525"}
+    submission: {listen: ":2465", startTLS: ":2587"}
+    imap: {listen: ":2993"}
+    http: {listen: ":8080", hostname: {{ include "holub.host" . | quote }}}

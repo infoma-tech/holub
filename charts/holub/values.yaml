@@ -1,0 +1,55 @@
+# The server's public name: the MX host. Required.
+hostname: ""
+# The addresses that the world sees, for SPF. Mail also has to leave from them.
+# Required.
+publicIPs: []
+# The mail domains, only for the ingress: it needs mta-sts.<domain> and
+# autoconfig.<domain>. Add the domains to the server with "holub admin".
+domains: []
+
+image:
+  repository: ghcr.io/infoma-tech/holub
+  tag: "" # the version of the chart
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# The certificate for hostname, for SMTP and IMAP. It has to be publicly
+# trusted. Set one of the two; without a certificate nobody can log in from a
+# mail program.
+tls:
+  # An existing Secret of type kubernetes.io/tls.
+  secretName: ""
+  # Or an issuer of cert-manager, for example {name: letsencrypt, kind: ClusterIssuer}.
+  issuerRef: {}
+
+ingress:
+  enabled: true
+  className: ""
+  # The name of the web interface. The default is hostname, which works only if
+  # the ingress and the mail service share an IP address.
+  host: ""
+  # For example cert-manager.io/cluster-issuer: letsencrypt.
+  # Attachments need a body limit of 60 MB, for example
+  # nginx.ingress.kubernetes.io/proxy-body-size: 60m.
+  annotations: {}
+  # The Secret with the certificate for all names of the ingress.
+  tlsSecretName: holub-web-tls
+
+# The Service for ports 25, 465, 587 and 993.
+service:
+  type: LoadBalancer
+  annotations: {}
+
+persistence:
+  size: 10Gi
+  # Block storage; NFS does not work.
+  storageClassName: ""
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

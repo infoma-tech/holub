@@ -17,6 +17,7 @@ func TestLoad(t *testing.T) {
 		"no hostname":     {"publicIPs: [192.0.2.1]\n", false},
 		"no address":      {"hostname: mx.example.org\n", false},
 		"cert but no key": {good + "tls: {cert: a.pem}\n", false},
+		"bad web name":    {good + "http: {hostname: \"a b\"}\n", false},
 		"empty":           {"", false},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -28,7 +29,7 @@ func TestLoad(t *testing.T) {
 			if (err == nil) != tt.ok {
 				t.Fatalf("got %v", err)
 			}
-			if tt.ok && (c.Hostname != "mx.example.org" || c.DataDir != "/data" || c.SMTP.Listen != ":25") {
+			if tt.ok && (c.Hostname != "mx.example.org" || c.DataDir != "/data" || c.SMTP.Listen != ":25" || c.HTTP.Hostname != c.Hostname) {
 				t.Errorf("got %+v", c)
 			}
 		})

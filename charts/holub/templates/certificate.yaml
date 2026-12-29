@@ -1,0 +1,11 @@
+{{- if and .Values.tls.issuerRef (not .Values.tls.secretName) }}
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ include "holub.name" . }}-mail
+  labels: {{- include "holub.labels" . | nindent 4 }}
+spec:
+  secretName: {{ include "holub.tlsSecret" . }}
+  dnsNames: [{{ .Values.hostname | quote }}]
+  issuerRef: {{- toYaml .Values.tls.issuerRef | nindent 4 }}
+{{- end }}

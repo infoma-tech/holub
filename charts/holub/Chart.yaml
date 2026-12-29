@@ -1,0 +1,9 @@
+apiVersion: v2
+name: holub
+description: A small self-hosted mail server with IMAP, JMAP and a web interface
+type: application
+# A release sets both from its tag.
+version: 0.0.0
+appVersion: 0.0.0
+kubeVersion: ">=1.27.0-0"
+home: https://github.com/infoma-tech/holub

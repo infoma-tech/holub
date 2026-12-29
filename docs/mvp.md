@@ -42,10 +42,10 @@ Verdicts and measurements: [spikes.md](spikes.md).
 
 **Done when:** a day of normal mail work in the browser feels fast and needs nothing else.
 
-### M4. JMAP and deployment
+### M4. JMAP and deployment (code done, waiting for a real cluster and domain)
 
 - JMAP Core, Mail, Submission over `store`.
-- Helm chart, certificate reload, `holub backup`, `holub import`.
+- Helm chart, certificate reload, `holub backup` and `restore`, `holub import`.
 
 **Done when:** a fresh cluster goes from `helm install` to working mail by following the README, a backup restores on a new volume, and an existing mailbox moves over with `holub import`.
 

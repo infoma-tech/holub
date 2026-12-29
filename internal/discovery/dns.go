@@ -62,12 +62,14 @@ func DNSRecords(ctx context.Context, c config.Config, st *store.Store, name stri
 
 	if c.TLS.Cert != "" {
 		_, id := Policy(c.Hostname)
+		web := c.HTTP.Hostname + "."
 		r.Discovery = []Record{
-			{"mta-sts." + domain, "CNAME", host},
-			{"autoconfig." + domain, "CNAME", host},
+			{"mta-sts." + domain, "CNAME", web},
+			{"autoconfig." + domain, "CNAME", web},
 			{"_mta-sts." + domain, "TXT", quoteTXT("v=STSv1; id=" + id)},
 			{"_imaps._tcp." + domain, "SRV", "0 1 993 " + host},
 			{"_submissions._tcp." + domain, "SRV", "0 1 465 " + host},
+			{"_jmap._tcp." + domain, "SRV", "0 1 443 " + web},
 		}
 	}
 	return r, nil

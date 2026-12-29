@@ -1,0 +1,32 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "holub.name" . }}
+  labels: {{- include "holub.labels" . | nindent 4 }}
+  {{- with .Values.service.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.service.type }}
+  {{- if ne .Values.service.type "ClusterIP" }}
+  # Keeps the address of the sender, which SPF needs.
+  externalTrafficPolicy: Local
+  {{- end }}
+  selector: {{- include "holub.selector" . | nindent 4 }}
+  ports:
+    - {name: smtp, port: 25, targetPort: smtp}
+    {{- if include "holub.tlsSecret" . }}
+    - {name: submissions, port: 465, targetPort: submissions}
+    - {name: submission, port: 587, targetPort: submission}
+    - {name: imaps, port: 993, targetPort: imaps}
+    {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "holub.name" . }}-web
+  labels: {{- include "holub.labels" . | nindent 4 }}
+spec:
+  selector: {{- include "holub.selector" . | nindent 4 }}
+  ports:
+    - {name: http, port: 80, targetPort: http}

@@ -62,6 +62,17 @@ func TestDNSRecordsMatchKeys(t *testing.T) {
 		}
 	}
 
+	c.TLS.Cert, c.HTTP.Hostname = "tls.crt", "mail.example.org"
+	out.Reset()
+	if err := printDNS(ctx, &out, c, st, "example.org"); err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{"mta-sts.example.org. IN CNAME mail.example.org.\n", "_jmap._tcp.example.org. IN SRV 0 1 443 mail.example.org.\n", "_imaps._tcp.example.org. IN SRV 0 1 993 mx.example.org.\n"} {
+		if !strings.Contains(out.String(), line) {
+			t.Errorf("no %q in\n%s", line, &out)
+		}
+	}
+
 	keys, err := st.DKIMKeys(ctx, "example.org")
 	if err != nil {
 		t.Fatal(err)

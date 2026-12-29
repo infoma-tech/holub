@@ -52,6 +52,9 @@ type IMAP struct {
 
 type HTTP struct {
 	Listen string `yaml:"listen"`
+	// Hostname is the name of the web interface. The server's name is the default;
+	// an ingress with an address of its own needs another one.
+	Hostname string `yaml:"hostname"`
 }
 
 func Load(file string) (Config, error) {
@@ -84,6 +87,11 @@ func (c *Config) check() error {
 		return fmt.Errorf("hostname: %w", err)
 	}
 	c.Hostname = host
+	if c.HTTP.Hostname == "" {
+		c.HTTP.Hostname = host
+	} else if c.HTTP.Hostname, err = address.ParseDomain(c.HTTP.Hostname); err != nil {
+		return fmt.Errorf("http.hostname: %w", err)
+	}
 	if len(c.PublicIPs) == 0 {
 		return errors.New("publicIPs: at least one address is required")
 	}

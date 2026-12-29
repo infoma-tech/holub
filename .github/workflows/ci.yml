@@ -18,3 +18,8 @@ jobs:
           go-version-file: go.mod
       - run: make check
       - run: go mod tidy -diff
+      - run: |
+          helm lint --strict charts/holub --set hostname=mx.example.org --set 'publicIPs={192.0.2.1}'
+          helm template charts/holub --set hostname=mx.example.org --set 'publicIPs={192.0.2.1}' \
+            --set 'domains={example.org}' --set tls.issuerRef.name=letsencrypt > /dev/null
+      - run: docker build .
