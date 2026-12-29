@@ -6,7 +6,9 @@ The MVP is reached when one domain runs on interceptor day to day: mail arrives 
 
 ## Milestones
 
-### M0. Spikes
+### M0. Spikes (done)
+
+Verdicts and measurements: [spikes.md](spikes.md).
 
 - Repository, `make check`, CI.
 - `go-imap/v2` server over an in-memory store, tested with `imaptest`.

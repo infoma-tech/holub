@@ -1,0 +1,26 @@
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=example.org;
+ i=@example.org; q=dns/txt; s=rsa; t=1798549880; h=from : to : subject
+ : date : message-id; bh=yspvSFPTfzKEa3pqGcHzi9ij41H8BUl5juXeUxeDRnw=;
+ b=Sk2caCZPPMKLdzmnsJSXUWMPOODFGouWWSNoIAOHVL+9NEukVETwx53hHwpHs778w0c7R
+ 3xd9IwxNWevHjGz8h3hhbpGYqTZ/kJY4EKl4196hNLD0ClOlVGuA5GxBZiNjhSMF3pf5Jkg
+ tRRiEnuGrBKrxhvEm50ON3vzX1BCdK+hmV+XD1C9ENBDPlgJryhidogB+YA/OpGVBhAqJk2
+ hmj/DstsRZKZRuAYMpURZYi7gmC3duRNkgNA2FfqrzxjVlAwA9D+UWJguO5jMo1xTUPXRaN
+ EhcSl6JTyV+WDAsEI5s6h9kOfCiKF+hjqcBj7f60KtmnioKR9GRvlzB+Ow2g==
+DKIM-Signature: v=1; a=ed25519-sha256; c=relaxed/relaxed; d=example.org;
+ i=@example.org; q=dns/txt; s=ed; t=1798549880; h=from : to : subject :
+ date : message-id; bh=yspvSFPTfzKEa3pqGcHzi9ij41H8BUl5juXeUxeDRnw=;
+ b=+1005LDkWKa/VQhrdO3Bc76dzLD/UYstE40E2RcPCExfUVFrSN4PJe/HR4xhi2NggU0Mi
+ eYWUpxlh3DpMp/7DQ==
+From: Ann <ann@example.org>
+To: bob@example.com
+Subject: =?utf-8?B?0J/RgNC40LLRltGC?=
+Date: Tue, 29 Dec 2026 12:00:00 +0000
+Message-ID: <1@example.org>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Привіт,  Bob!
+
+See you at noon.
+

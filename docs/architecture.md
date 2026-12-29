@@ -1,6 +1,6 @@
 # Architecture
 
-Status: draft, 2026-12-29. Nothing is implemented yet.
+Status: draft, 2026-12-29. The libraries and the storage design were tested in [M0](spikes.md); the server itself is not written yet.
 
 interceptor is a small self-hosted mail server in one Go binary. It does few things and does them well: receive and send mail directly, serve IMAP and JMAP, and give people a fast, good-looking web interface.
 
@@ -54,7 +54,7 @@ interceptor writes the server logic and reuses tested protocol code:
 | UI | `github.com/a-h/templ`, `github.com/infoma-tech/ruta` (Datastar included) |
 | HTML mail sanitizing | `github.com/microcosm-cc/bluemonday` |
 
-`go-imap/v2` is still beta, and its server has no CONDSTORE or QRESYNC. Mail clients work without them, only with slower resync of large mailboxes, so the MVP leaves them out. The first spike runs `imaptest` against it. If it fails, the fallback is to port mox's MIT `imapserver`; it cannot be imported as is, because it depends on mox's own store and config.
+`go-imap/v2` is still beta, and its server has no CONDSTORE or QRESYNC. Mail clients work without them, only with slower resync of large mailboxes, so the MVP leaves them out. It passed `imaptest` well enough to build on (see [M0 spikes](spikes.md)).
 
 The mox packages above do not pull in mox's store or server. `dkim` and `dmarc` do include the Public Suffix List (MPL 2.0), so its notice ships with the binary.
 
@@ -70,6 +70,7 @@ Everything is on one volume, with a separate SQLite database for each account:
 
 - **An account is a directory.** Nothing in it refers to another account, so it can be backed up, restored, moved or deleted on its own.
 - **Writes do not compete across accounts.** SQLite allows one writer per file; here that means one writer per mailbox owner, not one for the server.
+- **Idle databases are closed.** An open one costs memory and three to four file descriptors, and reopening takes milliseconds. Each uses a small page cache.
 - **Raw messages** are kept exactly as received. The database holds parsed metadata and an FTS5 search index.
 - **Outbound queue** lives in the sender's database. At start the server reads pending entries from each account and keeps the retry schedule in memory.
 - **Durability:** WAL mode with `synchronous=FULL`; a blob is synced to disk before the row that refers to it is committed. Needs block storage; NFS is not supported.
@@ -89,7 +90,7 @@ Still to measure: how many account databases one process can replicate, and what
 
 ## Scaling
 
-**First, one bigger pod.** Accounts are independent, so load spreads over CPU cores and the disk without locks between them. This should be enough for most installations; M0 measures where it ends.
+**First, one bigger pod.** Accounts are independent, so load spreads over CPU cores and the disk without locks between them. This should be enough for most installations: M0 measured about 850 deliveries a second across 1,000 accounts on 4 cores with a fast disk.
 
 **Then, more pods.** Each account belongs to exactly one pod, its *shard*, and `control.db` records which:
 
