@@ -10,13 +10,14 @@ The MVP is reached when one domain runs on interceptor day to day: mail arrives 
 
 - Repository, `make check`, CI.
 - `go-imap/v2` server over an in-memory store, tested with `imaptest`.
+- Storage: 1,000 account databases in one process under concurrent delivery and search; record throughput, memory and open files.
 - mox `spf`, `dkim`, `dmarc` used as libraries on a set of real messages.
 
 **Done when:** each spike has a written keep-or-replace verdict.
 
 ### M1. Receive
 
-- `store` with accounts, mailboxes, messages, change log, search.
+- `store` with one SQLite database per account: mailboxes, messages, change log, search.
 - `smtp` inbound on port 25 with SPF, DKIM, DMARC.
 - `interceptor admin` (domain, account, alias, DKIM key) and `interceptor dns`.
 
@@ -24,7 +25,7 @@ The MVP is reached when one domain runs on interceptor day to day: mail arrives 
 
 ### M2. IMAP and send
 
-- `imap`: IMAP4rev2 and rev1 with IDLE, UIDPLUS, MOVE, CONDSTORE, QRESYNC, SPECIAL-USE.
+- `imap`: IMAP4rev2 and rev1 with IDLE, UIDPLUS, MOVE, SPECIAL-USE.
 - `smtp` submission on 465 and 587 with app passwords, DKIM signing, copy to Sent.
 - `outbound` queue with MTA-STS, retries, bounces.
 - Autoconfig and Apple profile.
@@ -42,7 +43,15 @@ The MVP is reached when one domain runs on interceptor day to day: mail arrives 
 ### M4. JMAP and deployment
 
 - JMAP Core, Mail, Submission over `store`.
-- Helm chart, certificate reload, `interceptor import`.
+- Helm chart, certificate reload, `interceptor backup`, `interceptor import`.
 
-**Done when:** a fresh cluster goes from `helm install` to working mail by following the README, a database backup restores into a new cluster, and an existing mailbox moves over with `interceptor import`.
+**Done when:** a fresh cluster goes from `helm install` to working mail by following the README, a backup restores on a new volume, and an existing mailbox moves over with `interceptor import`.
 
+## After the MVP
+
+### M5. Scale out
+
+- Routing between pods: IMAP, submission and HTTP proxying, internal delivery, copies of `control.db`.
+- `interceptor admin` command to move an account to another shard.
+
+**Done when:** a three-pod installation serves accounts on every shard through one address, and an account moves between shards without losing mail.

@@ -7,13 +7,13 @@ interceptor is a small self-hosted mail server in one Go binary. It does few thi
 ## Principles
 
 - **Small.** Every feature has to earn its code. If a library does it well, use the library; if nobody needs it yet, leave it out.
-- **One way to do each thing.** One store, one config file, one binary, one pod.
+- **One way to do each thing.** One store, one config file, one binary, no external services.
 - **Standard protocols over custom ones.** IMAP and SMTP for existing clients, JMAP for new ones. No proprietary API.
 - **The web UI is a first-class client.** Designed with care, not an admin panel with a mail tab.
 
 ## What interceptor is not
 
-Not a relay, not a bulk sender, not groupware. One replica is the target; nothing in the design stops a second one, but nothing is built for it either. No Drive, video, AI agents or plugin system. No Outlook autodiscover, no POP3, no Sieve in the first release.
+Not a relay, not a bulk sender, not groupware. Not highly available either: a restarting pod is a short pause, not a failover (see [Scaling](#scaling)). No Drive, video, AI agents or plugin system. No Outlook autodiscover, no POP3, no Sieve in the first release.
 
 ## Overview
 
@@ -31,13 +31,13 @@ Five packages around one store:
 
 | Package | Role |
 |---|---|
-| `store` | The only place data lives: accounts, mailboxes, messages, change log, search. Publishes changes through Postgres `NOTIFY` (IMAP IDLE, JMAP push, web SSE) |
+| `store` | The only place data lives: accounts, mailboxes, messages, change log, search. Publishes changes to subscribers in the process (IMAP IDLE, JMAP push, web SSE) |
 | `smtp` | Port 25 (MX) and submission (465, 587) in one package with two policies: inbound checks SPF/DKIM/DMARC, submission authenticates and signs |
 | `outbound` | Durable queue and delivery to remote MX hosts, retries, bounces |
 | `imap` | IMAP server over `store` |
 | `web` | HTTP: web interface, JMAP, autoconfig, Apple profile, MTA-STS policy |
 
-Plus `config` and `cmd/interceptor` (`serve`, `admin`, `dns`, `import`).
+Plus `config` and `cmd/interceptor` (`serve`, `admin`, `dns`, `import`, `backup`).
 
 The web UI calls `store` directly, not JMAP over HTTP. JMAP is a thin protocol layer over the same calls.
 
@@ -50,24 +50,53 @@ interceptor writes the server logic and reuses tested protocol code:
 | SPF, DKIM, DMARC, MTA-STS, DNS | `github.com/mjl-/mox/{spf,dkim,dmarc,mtasts,dns}` (MIT, usable without the rest of mox), wrapped behind our own small interface |
 | Outbound SMTP client | `github.com/mjl-/mox/smtpclient` |
 | SMTP and IMAP server framing | `github.com/emersion/go-smtp`, `github.com/emersion/go-imap/v2` |
-| Storage | PostgreSQL 19 through `github.com/jackc/pgx/v5` |
+| Storage | `modernc.org/sqlite` (pure Go, static binary) |
 | UI | `github.com/a-h/templ`, `github.com/infoma-tech/ruta` (Datastar included) |
 | HTML mail sanitizing | `github.com/microcosm-cc/bluemonday` |
 
-`go-imap/v2` is still beta. The first spike runs `imaptest` against it; if it fails, the fallback is our own server based on mox's MIT `imapserver`.
+`go-imap/v2` is still beta, and its server has no CONDSTORE or QRESYNC. Mail clients work without them, only with slower resync of large mailboxes, so the MVP leaves them out. The first spike runs `imaptest` against it. If it fails, the fallback is to port mox's MIT `imapserver`; it cannot be imported as is, because it depends on mox's own store and config.
+
+The mox packages above do not pull in mox's store or server. `dkim` and `dmarc` do include the Public Suffix List (MPL 2.0), so its notice ships with the binary.
 
 ## Storage
 
-PostgreSQL 19 holds everything, raw messages included, so the pod keeps no state of its own:
+Everything is on one volume, with a separate SQLite database for each account:
 
-- **Messages** are stored exactly as received in a `bytea` column, deduplicated by SHA-256 and written once. Postgres compresses them (`lz4` TOAST). The other tables hold parsed metadata.
-- **Search** uses a generated `tsvector` over subject, addresses and body text with a GIN index (`simple` configuration, so it works for any language), plus `pg_trgm` for address and subject prefixes.
-- **Outbound queue** is a table; workers take jobs with `SELECT … FOR UPDATE SKIP LOCKED`.
-- **Push:** a write commits, then `NOTIFY`s the account channel; IMAP IDLE, JMAP EventSource and web SSE `LISTEN` to it. The same path works within one process and across replicas.
-- **Migrations** are plain SQL files embedded in the binary and applied at start.
-- **Backup and restore** are Postgres's own (CloudNativePG or `pg_dump`); interceptor has no backup code.
+```
+/data/control.db                    # domains, accounts, addresses, DKIM keys
+/data/accounts/<id>/mail.db         # mailboxes, messages, change log, search, outbound queue, sessions
+/data/accounts/<id>/blobs/ab/abc…   # raw messages by SHA-256, written once
+```
 
-Driver: `github.com/jackc/pgx/v5`.
+- **An account is a directory.** Nothing in it refers to another account, so it can be backed up, restored, moved or deleted on its own.
+- **Writes do not compete across accounts.** SQLite allows one writer per file; here that means one writer per mailbox owner, not one for the server.
+- **Raw messages** are kept exactly as received. The database holds parsed metadata and an FTS5 search index.
+- **Outbound queue** lives in the sender's database. At start the server reads pending entries from each account and keeps the retry schedule in memory.
+- **Durability:** WAL mode with `synchronous=FULL`; a blob is synced to disk before the row that refers to it is committed. Needs block storage; NFS is not supported.
+- **Migrations** are plain SQL files embedded in the binary. An account's database is migrated when it is first opened.
+- **Backup:** `interceptor backup` writes a consistent copy while running (`VACUUM INTO` for each database, then the blobs it refers to).
+
+## Scaling
+
+**First, one bigger pod.** Accounts are independent, so load spreads over CPU cores and the disk without locks between them. This should be enough for most installations; M0 measures where it ends.
+
+**Then, more pods.** Each account belongs to exactly one pod, its *shard*, and `control.db` records which:
+
+```
+              ┌──▶ pod 0: control.db, accounts A, B
+LoadBalancer ─┼──▶ pod 1: copy of control.db, accounts C, D
+              └──▶ pod 2: copy of control.db, accounts E, F
+                   (any pod passes a connection to the account's owner)
+```
+
+- Any pod accepts any connection. Once it knows the account (IMAP or submission login, web session, recipient), it handles it locally or passes it to the owner: proxying for IMAP, submission and HTTP, internal SMTP for incoming mail.
+- Pod 0 owns `control.db`; the others keep a read-only copy. If pod 0 is down, the others keep working and only admin changes wait.
+- Moving an account means pausing it, copying its directory and changing its shard.
+- Pods authenticate to each other with a shared secret over TLS.
+
+There is no external database, cache or consensus system at any size. The price is that a shard's accounts are unavailable while its pod restarts. Incoming mail for them is not lost, because sending servers retry. Surviving the loss of a node depends on the volume being replicated storage.
+
+**What the MVP builds:** the per-account layout, the `shard` column and a rule that no query spans two accounts. Routing between pods comes after the MVP; until then the chart rejects more than one replica.
 
 ## Data model
 
@@ -75,13 +104,13 @@ Driver: `github.com/jackc/pgx/v5`.
 - **Message:** raw message (by hash), thread, one mailbox, IMAP UID, flags and keywords, dates, size, `modseq`.
 - **Change log:** each write bumps the account's `modseq`.
 
-The account `modseq` is both the IMAP CONDSTORE/QRESYNC mod-sequence and the JMAP state, so both protocols sync from the same rows. A message is in exactly one mailbox (folders, not labels): this keeps IMAP simple and matches what people expect.
+The account `modseq` is the JMAP state, and can serve as the IMAP CONDSTORE/QRESYNC mod-sequence if that is added later, so both protocols sync from the same rows. A message is in exactly one mailbox (folders, not labels): this keeps IMAP simple and matches what people expect.
 
 ## Mail flow
 
-**Inbound (port 25).** Accept only local recipients, so interceptor never sends backscatter. Check SPF, DKIM and DMARC, add `Authentication-Results`. DMARC `reject` failures are refused; `quarantine` goes to Junk; the rest to INBOX.
+**Inbound (port 25).** Accept only local recipients, so interceptor never sends backscatter. Check SPF, DKIM and DMARC, add `Authentication-Results`. DMARC `reject` failures are refused; `quarantine` goes to Junk; the rest to INBOX. The server answers `250` only after every recipient's copy is on disk; if one write fails it answers `4xx` and the sender retries, so a rare duplicate is possible but a loss is not.
 
-**Outbound.** Submission authenticates with a password or app password and checks that the sender is one of the account's addresses. interceptor signs with DKIM (ed25519 and RSA), saves a copy to Sent and queues the message. The queue delivers to the recipient's MX with MTA-STS, retries for up to 5 days and sends a bounce on failure.
+**Outbound.** Submission authenticates with a password or app password and checks that the sender is one of the account's addresses. interceptor signs with DKIM (ed25519 and RSA), then saves the copy in Sent and the queue entry in one transaction. The queue delivers to the recipient's MX with MTA-STS, retries for up to 5 days and sends a bounce on failure.
 
 `publicIP` is set in config: a pod behind NAT cannot learn it, and SPF records and reverse-DNS checks need it.
 
@@ -102,9 +131,11 @@ Core, Mail and Submission, minimal and correct: `Mailbox`, `Thread`, `Email` (`g
 
 ## Deployment
 
-- Helm chart: one stateless Deployment, an external PostgreSQL 19 (a CloudNativePG `Cluster` in the example values), a LoadBalancer Service for 25, 465, 587, 993 and a ClusterIP Service for HTTP behind the ingress.
+- Helm chart: a StatefulSet with one replica and one PVC, a LoadBalancer Service for 25, 465, 587, 993 and a ClusterIP Service for HTTP behind the ingress. Being a StatefulSet from the start, it never runs two pods on one volume and needs no migration to scale out.
+- The mail Service uses `externalTrafficPolicy: Local`: SPF needs the sender's real IP address.
+- Outgoing connections must leave from an address with matching reverse DNS that is listed in SPF.
 - TLS from a cert-manager Secret; interceptor reloads the certificate when the file changes.
-- `interceptor.yaml` from a ConfigMap, the database URL from a Secret. Accounts live in the database, managed in the admin UI or with `interceptor admin`.
+- `interceptor.yaml` from a ConfigMap. Accounts live in the database, managed in the admin UI or with `interceptor admin`.
 - `interceptor dns` prints every record to publish (MX, SPF, DKIM, DMARC, MTA-STS, autoconfig, SRV) using the real public IP.
 - Static distroless image, non-root, read-only root filesystem.
 - Apple profiles are served with `Content-Type: application/x-apple-aspen-config`, so iOS installs them.
