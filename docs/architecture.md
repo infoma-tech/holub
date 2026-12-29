@@ -1,6 +1,6 @@
 # Architecture
 
-Status: draft, 2026-12-29. The libraries and the storage design were tested in [M0](spikes.md). `store` and the receiving half of `smtp` are written; the rest is a plan.
+Status: draft, 2026-12-29. The libraries and the storage design were tested in [M0](spikes.md). `store`, `smtp`, `outbound`, `imap` and `discovery` are written; `web` and the sections about it, JMAP, Helm and backup are a plan.
 
 interceptor is a small self-hosted mail server in one Go binary. It does few things and does them well: receive and send mail directly, serve IMAP and JMAP, and give people a fast, good-looking web interface.
 
@@ -27,15 +27,16 @@ Not a relay, not a bulk sender, not groupware. Not highly available either: a re
                   remote MX
 ```
 
-Five packages around one store, all under `internal/`:
+Packages around one store, all under `internal/`:
 
 | Package | Role |
 |---|---|
 | `store` | The only place data lives: accounts, mailboxes, messages, change log, search. Publishes changes to subscribers in the process (IMAP IDLE, JMAP push, web SSE) |
 | `smtp` | Port 25 (MX) and submission (465, 587) in one package with two policies: inbound checks SPF/DKIM/DMARC, submission authenticates and signs |
 | `outbound` | Durable queue and delivery to remote MX hosts, retries, bounces |
-| `imap` | IMAP server over `store` |
-| `web` | HTTP: web interface, JMAP, autoconfig, Apple profile, MTA-STS policy |
+| `imap` | IMAP server over `store`. Each session keeps its own list of the open mailbox and follows the change log, so sessions share no state |
+| `discovery` | HTTP: autoconfig, Apple profile, MTA-STS policy |
+| `web` | HTTP: web interface, JMAP |
 
 Plus `address`, `config` and `cmd/interceptor` (`serve`, `admin`, `dns`, `import`, `backup`).
 
@@ -135,7 +136,15 @@ Messages with more than one `From` header or address, or with lines that do not 
 
 The server answers `250` only after every recipient's copy is on disk; if one write fails it answers `4xx` and the sender retries, so a rare duplicate is possible but a loss is not.
 
-**Outbound.** Submission authenticates with a password or app password and checks that the sender is one of the account's addresses. interceptor signs with DKIM (ed25519 and RSA), then saves the copy in Sent and the queue entry in one transaction. The queue delivers to the recipient's MX with MTA-STS, retries for up to 5 days and sends a bounce on failure.
+**Outbound.** Submission authenticates with an app password and checks that the sender is one of the account's addresses. interceptor signs with DKIM (ed25519 and RSA), then saves the copy in Sent and the queue entry in one transaction. The queue delivers to the recipient's MX with MTA-STS, retries for up to 5 days and sends a bounce on failure. Mail to our own domains goes straight to the accounts.
+
+- Mail programs usually upload their own copy to Sent as well. A copy with the Message-ID of a message that the server saved there within the last hour is not stored again.
+- TLS is used whenever the receiving server offers it, without checking its certificate; only an MTA-STS policy in `enforce` mode makes a verified certificate mandatory.
+- Connections to private and local addresses are refused, because names in DNS are under the control of strangers.
+
+**App passwords** are random, one for each device, and only their SHA-256 hash is stored. They are too long to guess, so a slow hash would add nothing. IMAP and submission need TLS from the first byte (993, 465) or STARTTLS (587 only).
+
+**IMAP search** in `BODY` and `TEXT` uses the full-text index: it finds words by their beginning, not text in the middle of a word.
 
 `publicIP` is set in config: a pod behind NAT cannot learn it, and SPF records and reverse-DNS checks need it.
 
@@ -161,7 +170,7 @@ Core, Mail and Submission, minimal and correct: `Mailbox`, `Thread`, `Email` (`g
 - Outgoing connections must leave from an address with matching reverse DNS that is listed in SPF.
 - TLS from a cert-manager Secret; interceptor reloads the certificate when the file changes.
 - `interceptor.yaml` from a ConfigMap. Accounts live in the database, managed in the admin UI or with `interceptor admin`.
-- `interceptor dns` prints every record to publish using the real public IP: MX, SPF, DKIM and DMARC now; MTA-STS, autoconfig and SRV together with the features they announce.
+- `interceptor dns` prints every record to publish using the real public IP: MX, SPF, DKIM, DMARC, and with a TLS certificate also MTA-STS, autoconfig and SRV. An ingress must route HTTPS for `mta-sts.<domain>` and `autoconfig.<domain>` to port 8080. The MTA-STS policy is `enforce`, so the certificate on port 25 must be a publicly trusted one.
 - Static distroless image, non-root, read-only root filesystem.
 - Apple profiles are served with `Content-Type: application/x-apple-aspen-config`, so iOS installs them.
 

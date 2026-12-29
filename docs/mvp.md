@@ -21,11 +21,11 @@ Verdicts and measurements: [spikes.md](spikes.md).
 
 - `store` with one SQLite database per account: mailboxes, messages, change log, search.
 - `smtp` inbound on port 25 with SPF, DKIM, DMARC.
-- `interceptor admin` (domain with its DKIM keys, account, alias) and `interceptor dns`.
+- `interceptor admin` (domain with its DKIM keys, account, alias, app password) and `interceptor dns`.
 
 **Done when:** mail from Gmail arrives with correct authentication results, and forged mail is refused or goes to Junk.
 
-### M2. IMAP and send
+### M2. IMAP and send (code done, waiting for a test domain)
 
 - `imap`: IMAP4rev2 and rev1 with IDLE, UIDPLUS, MOVE, SPECIAL-USE.
 - `smtp` submission on 465 and 587 with app passwords, DKIM signing, copy to Sent.

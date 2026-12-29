@@ -22,9 +22,16 @@ type Config struct {
 	DataDir   string       `yaml:"dataDir"`
 	TLS       TLS          `yaml:"tls"`
 	SMTP      SMTP         `yaml:"smtp"`
+	// The rest is for the users' programs, and needs a TLS certificate.
+	Submission Submission `yaml:"submission"`
+	IMAP       IMAP       `yaml:"imap"`
+	// HTTP serves the settings that mail programs and other servers look up. An
+	// ingress in front of it provides TLS.
+	HTTP HTTP `yaml:"http"`
 }
 
-// TLS names PEM files. Without them the server does not offer STARTTLS.
+// TLS names PEM files. Without them the server receives mail unencrypted, and
+// users cannot log in.
 type TLS struct {
 	Cert string `yaml:"cert"`
 	Key  string `yaml:"key"`
@@ -34,8 +41,27 @@ type SMTP struct {
 	Listen string `yaml:"listen"`
 }
 
+type Submission struct {
+	Listen   string `yaml:"listen"`   // TLS from the start
+	StartTLS string `yaml:"startTLS"` // for programs that cannot do that
+}
+
+type IMAP struct {
+	Listen string `yaml:"listen"` // TLS from the start
+}
+
+type HTTP struct {
+	Listen string `yaml:"listen"`
+}
+
 func Load(file string) (Config, error) {
-	c := Config{DataDir: "/data", SMTP: SMTP{Listen: ":25"}}
+	c := Config{
+		DataDir:    "/data",
+		SMTP:       SMTP{Listen: ":25"},
+		Submission: Submission{Listen: ":465", StartTLS: ":587"},
+		IMAP:       IMAP{Listen: ":993"},
+		HTTP:       HTTP{Listen: ":8080"},
+	}
 	f, err := os.Open(file)
 	if err != nil {
 		return Config{}, err

@@ -2,16 +2,14 @@ package main
 
 import (
 	"context"
-	"crypto"
-	"crypto/ed25519"
-	"crypto/x509"
-	"encoding/base64"
 	"fmt"
 	"io"
 	"strings"
 
 	"github.com/infoma-tech/interceptor/internal/address"
 	"github.com/infoma-tech/interceptor/internal/config"
+	"github.com/infoma-tech/interceptor/internal/discovery"
+	"github.com/infoma-tech/interceptor/internal/smtp"
 	"github.com/infoma-tech/interceptor/internal/store"
 )
 
@@ -49,7 +47,7 @@ func printDNS(ctx context.Context, w io.Writer, c config.Config, st *store.Store
 		record(domain, "TXT", quoteTXT(spf))
 	}
 	for _, k := range keys {
-		txt, err := dkimRecord(k.Private.Public())
+		txt, err := smtp.DKIMRecord(k.Private.Public())
 		if err != nil {
 			return fmt.Errorf("dkim key %s: %w", k.Selector, err)
 		}
@@ -57,23 +55,18 @@ func printDNS(ctx context.Context, w io.Writer, c config.Config, st *store.Store
 	}
 	record("_dmarc."+domain, "TXT", quoteTXT("v=DMARC1; p=reject"))
 
+	if c.TLS.Cert != "" {
+		_, id := discovery.Policy(c.Hostname)
+		fmt.Fprintf(&b, "\n; Mail programs find their settings, and other servers insist on TLS. Route\n; HTTPS for the first two names to the http port, with valid certificates.\n")
+		record("mta-sts."+domain, "CNAME", c.Hostname+".")
+		record("autoconfig."+domain, "CNAME", c.Hostname+".")
+		record("_mta-sts."+domain, "TXT", quoteTXT("v=STSv1; id="+id))
+		record("_imaps._tcp."+domain, "SRV", "0 1 993 "+c.Hostname+".")
+		record("_submissions._tcp."+domain, "SRV", "0 1 465 "+c.Hostname+".")
+	}
+
 	_, err = io.WriteString(w, b.String())
 	return err
-}
-
-func dkimRecord(public crypto.PublicKey) (string, error) {
-	kind, key := "rsa", []byte(nil)
-	switch k := public.(type) {
-	case ed25519.PublicKey:
-		kind, key = "ed25519", k // RFC 8463: the bare key
-	default:
-		der, err := x509.MarshalPKIXPublicKey(k)
-		if err != nil {
-			return "", err
-		}
-		key = der
-	}
-	return "v=DKIM1; k=" + kind + "; p=" + base64.StdEncoding.EncodeToString(key), nil
 }
 
 // quoteTXT splits a value into the strings of at most 255 bytes that a TXT

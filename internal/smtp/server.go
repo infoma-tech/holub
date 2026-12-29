@@ -1,4 +1,5 @@
-// Package smtp receives mail from other servers on port 25.
+// Package smtp receives mail: from other servers on port 25, and from the
+// users' programs on the submission ports.
 package smtp
 
 import (
@@ -28,6 +29,7 @@ const (
 	maxMessage = 50 << 20
 	maxHeader  = 1 << 20
 	maxHops    = 100 // Received headers, to stop loops
+	dateFormat = "Mon, 2 Jan 2006 15:04:05 -0700"
 	// checkTimeout bounds the DNS lookups for one message.
 	checkTimeout = 30 * time.Second
 )
@@ -50,12 +52,16 @@ func (in *Inbound) Server() *smtp.Server {
 	}))
 	s.Domain = in.Hostname
 	s.TLSConfig = in.TLS
+	configure(s, in.Log)
+	return s
+}
+
+func configure(s *smtp.Server, log *slog.Logger) {
 	s.MaxMessageBytes = maxMessage
 	s.MaxRecipients = 100
 	s.ReadTimeout = 5 * time.Minute
 	s.WriteTimeout = 5 * time.Minute
-	s.ErrorLog = slog.NewLogLogger(in.Log.Handler(), slog.LevelInfo)
-	return s
+	s.ErrorLog = slog.NewLogLogger(log.Handler(), slog.LevelInfo)
 }
 
 func remoteIP(c net.Conn) net.IP {
@@ -120,29 +126,11 @@ func (s *session) Rcpt(to string, _ *smtp.RcptOptions) error {
 
 func (s *session) Data(r io.Reader) error {
 	received := time.Now()
-	f, err := os.CreateTemp(s.in.TempDir, "in-")
+	f, total, err := receive(s.in.TempDir, r, s.log)
 	if err != nil {
-		s.log.Error("create temporary file", "err", err)
-		return tryLater()
+		return err
 	}
-	defer func() {
-		_ = f.Close()
-		_ = os.Remove(f.Name())
-	}()
-	var lines lineChecker
-	total, err := io.Copy(io.MultiWriter(f, &lines), r)
-	if err != nil {
-		var refusal *smtp.SMTPError
-		if errors.As(err, &refusal) { // too large
-			return refusal
-		}
-		s.log.Info("receive message", "err", err)
-		return tryLater()
-	}
-	// IMAP needs CRLF, and repairing line ends would break DKIM signatures.
-	if lines.bare {
-		return refuse(550, smtp.EnhancedCode{5, 6, 0}, "Lines must end in CRLF")
-	}
+	defer discard(f)
 	header, size, err := s.trustedHeader(f)
 	if err != nil {
 		return refuse(550, smtp.EnhancedCode{5, 6, 0}, err.Error())
@@ -179,6 +167,40 @@ func (s *session) Data(r io.Reader) error {
 	}
 	log.Info("message delivered", "mailbox", role)
 	return nil
+}
+
+// receive writes a message to a temporary file. Its errors are SMTP replies.
+func receive(dir string, r io.Reader, log *slog.Logger) (f *os.File, size int64, err error) {
+	temp, err := os.CreateTemp(dir, "in-")
+	if err != nil {
+		log.Error("create temporary file", "err", err)
+		return nil, 0, tryLater()
+	}
+	defer func() {
+		if err != nil {
+			discard(temp)
+		}
+	}()
+	var lines lineChecker
+	size, err = io.Copy(io.MultiWriter(temp, &lines), r)
+	if err != nil {
+		var refusal *smtp.SMTPError
+		if errors.As(err, &refusal) { // too large
+			return nil, 0, refusal
+		}
+		log.Info("receive message", "err", err)
+		return nil, 0, tryLater()
+	}
+	// IMAP needs CRLF, and repairing line ends would break DKIM signatures.
+	if lines.bare {
+		return nil, 0, refuse(550, smtp.EnhancedCode{5, 6, 0}, "Lines must end in CRLF")
+	}
+	return temp, size, nil
+}
+
+func discard(f *os.File) {
+	_ = f.Close()
+	_ = os.Remove(f.Name())
 }
 
 func (s *session) deliver(id int64, role store.Role, raw io.Reader, received time.Time) error {
@@ -261,7 +283,7 @@ func (s *session) receivedHeader(id string, at time.Time) string {
 		with = "ESMTPS (" + tls.VersionName(state.Version) + ")"
 	}
 	return fmt.Sprintf("Received: from %s ([%s])\r\n\tby %s with %s id %s;\r\n\t%s\r\n",
-		helo, s.ip, s.in.Hostname, with, id, at.Format("Mon, 2 Jan 2006 15:04:05 -0700"))
+		helo, s.ip, s.in.Hostname, with, id, at.Format(dateFormat))
 }
 
 // lineChecker notices CR and LF that are not part of a CRLF.

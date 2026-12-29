@@ -21,7 +21,9 @@ mox is there for scale only. Its failures were not analysed, and some may come f
 
 A 25-second stress run (20 connections, two users, about 20,000 sessions) caused no panic and no protocol error apart from the missing `FLAGS` updates below.
 
-Nearly all failures come from the demo backend, which our `store` replaces. `imap` has to get these right in M2:
+In M2 the same tests ran against our own server (`internal/imap`): 23 of 459 commands fail, and 25 seconds with 20 connections give no error at all. What still fails is `\Recent`, substring search, subscriptions to missing mailboxes, new mailboxes being subscribed at once, and what the library does with invalid mailbox names and address groups.
+
+Nearly all M0 failures came from the demo backend, which our `store` replaced. `imap` had to get these right:
 
 - announce new keywords with an untagged `FLAGS` response before using them;
 - address groups in `ENVELOPE`, and matching addresses in `SEARCH FROM`;
@@ -35,8 +37,8 @@ Two faults are in the library, both for a mailbox name that is not valid modifie
 To repeat: `go run ./spikes/imap`, then
 
 ```
-imaptest host=127.0.0.1 port=1143 user=user1 pass=pass test=src/tests
-imaptest host=127.0.0.1 port=1143 user=user%d users=2 pass=pass mbox=src/tests/default.mbox clients=20 secs=25
+imaptest host=127.0.0.1 port=1143 user=user1@example.org user2=user2@example.org pass=pass test=src/tests
+imaptest host=127.0.0.1 port=1143 user=user1@example.org pass=pass mbox=src/tests/default.mbox clients=20 secs=25
 ```
 
 ## Mail authentication: `go-msgauth` and `blitiri.com.ar/go/spf`

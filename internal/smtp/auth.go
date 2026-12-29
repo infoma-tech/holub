@@ -216,9 +216,18 @@ func organization(domain string) string {
 	return org
 }
 
-// fromDomain returns the domain of the From header. A message must have exactly
-// one with one address, or it is unclear whose policy applies.
+// fromDomain returns the domain of the From header.
 func fromDomain(msg io.Reader) (string, error) {
+	addr, err := fromAddress(msg)
+	if err != nil {
+		return "", err
+	}
+	return address.ParseDomain(addr[strings.LastIndexByte(addr, '@')+1:])
+}
+
+// fromAddress returns the address in the From header. A message must have
+// exactly one, or it is unclear who sent it.
+func fromAddress(msg io.Reader) (string, error) {
 	fields, err := textproto.ReadHeader(bufio.NewReader(msg))
 	if err != nil {
 		return "", err
@@ -235,6 +244,5 @@ func fromDomain(msg io.Reader) (string, error) {
 	if len(list) != 1 {
 		return "", fmt.Errorf("%d From addresses", len(list))
 	}
-	addr := list[0].Address
-	return address.ParseDomain(addr[strings.LastIndexByte(addr, '@')+1:])
+	return list[0].Address, nil
 }

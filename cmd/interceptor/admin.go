@@ -30,6 +30,17 @@ func admin(ctx context.Context, w io.Writer, st *store.Store, args []string) err
 		return st.RemoveAlias(ctx, rest[0])
 	case command == "alias list" && len(rest) == 0:
 		return list(ctx, w, st.Aliases)
+	case command == "password add" && len(rest) == 2:
+		password, err := st.AddPassword(ctx, rest[0], rest[1])
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(w, password)
+		return err
+	case command == "password remove" && len(rest) == 2:
+		return st.RemovePassword(ctx, rest[0], rest[1])
+	case command == "password list" && len(rest) == 1:
+		return list(ctx, w, func(ctx context.Context) ([]string, error) { return st.Passwords(ctx, rest[0]) })
 	}
 	return errUsage
 }

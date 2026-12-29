@@ -26,6 +26,9 @@ const usage = `usage: interceptor [-config file] <command>
   admin alias add <alias> <address>
   admin alias remove <alias>
   admin alias list
+  admin password add <address> <device>      create a password for a mail program
+  admin password remove <address> <device>
+  admin password list <address>
 `
 
 var errUsage = errors.New("unknown command")

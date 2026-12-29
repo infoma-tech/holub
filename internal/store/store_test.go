@@ -255,3 +255,47 @@ func TestMissingDatabaseIsAnError(t *testing.T) {
 		t.Error("the failure is remembered")
 	}
 }
+
+// Mail programs keep messages by uidvalidity and UID. A new mailbox with the
+// uidvalidity of a deleted one would show them the wrong messages.
+func TestRecreatedMailboxHasNewUIDValidity(t *testing.T) {
+	a := account(t, newStore(t))
+	last := uint32(0)
+	for range 3 {
+		must(t, a.CreateMailbox(t.Context(), "Work"))
+		m, err := a.Mailbox(t.Context(), "Work")
+		must(t, err)
+		if m.UIDValidity <= last {
+			t.Errorf("uidvalidity %d after %d", m.UIDValidity, last)
+		}
+		last = m.UIDValidity
+		must(t, a.DeleteMailbox(t.Context(), "Work"))
+	}
+}
+
+func TestLogin(t *testing.T) {
+	s := newStore(t)
+	account(t, s)
+	accounts, err := s.Accounts(t.Context())
+	must(t, err)
+	addr := accounts[0]
+	password, err := s.AddPassword(t.Context(), addr, "phone")
+	must(t, err)
+	if _, err := s.AddPassword(t.Context(), addr, "phone"); !errors.Is(err, ErrExists) {
+		t.Errorf("second password of one name: %v", err)
+	}
+	for _, p := range []string{password, strings.ToUpper(strings.ReplaceAll(password, "-", " "))} {
+		if _, err := s.Login(t.Context(), addr, p); err != nil {
+			t.Errorf("%q: %v", p, err)
+		}
+	}
+	for _, p := range []string{"", "-", password + "a"} {
+		if _, err := s.Login(t.Context(), addr, p); !errors.Is(err, ErrLogin) {
+			t.Errorf("%q: %v", p, err)
+		}
+	}
+	must(t, s.RemovePassword(t.Context(), addr, "phone"))
+	if _, err := s.Login(t.Context(), addr, password); !errors.Is(err, ErrLogin) {
+		t.Errorf("removed password: %v", err)
+	}
+}

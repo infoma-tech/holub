@@ -36,6 +36,12 @@ func TestDNSRecordsMatchKeys(t *testing.T) {
 		t.Errorf("alias list: got %q", got)
 	}
 
+	run("password", "add", "info@example.org", "phone")
+	if got := run("password", "list", "ann@example.org"); got != "phone\n" {
+		t.Errorf("password list: got %q", got)
+	}
+	run("password", "remove", "ann@example.org", "phone")
+
 	c := config.Config{Hostname: "mx.example.org", PublicIPs: []netip.Addr{netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("2001:db8::1")}}
 	var out bytes.Buffer
 	if err := printDNS(ctx, &out, c, st, "Example.org."); err != nil {
