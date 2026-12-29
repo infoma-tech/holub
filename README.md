@@ -6,3 +6,7 @@ Status: planning. Nothing is implemented yet.
 
 - [Architecture](docs/architecture.md)
 - [MVP and milestones](docs/mvp.md)
+
+## License
+
+MIT.
