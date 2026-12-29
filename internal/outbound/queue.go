@@ -165,6 +165,7 @@ func (q *Queue) deliver(ctx context.Context, id int64, d store.Delivery) {
 
 	var done, later []int64
 	var failed []failure
+	reason := ""
 	results := q.attempt(ctx, account, d)
 	for i, r := range d.Recipients {
 		err := results[i]
@@ -179,6 +180,7 @@ func (q *Queue) deliver(ctx context.Context, id int64, d store.Delivery) {
 		default:
 			log.Info("message delayed", "to", r.Address, "err", err)
 			later = append(later, r.ID)
+			reason = oneLine(err.Error())
 		}
 	}
 	if len(failed) > 0 {
@@ -193,7 +195,7 @@ func (q *Queue) deliver(ctx context.Context, id int64, d store.Delivery) {
 		}
 	}
 	if len(later) > 0 {
-		if err := account.RetryDelivery(saving, later, time.Now().Add(backoff(d.Attempts))); err != nil {
+		if err := account.RetryDelivery(saving, later, time.Now().Add(backoff(d.Attempts)), reason); err != nil {
 			log.Error("put off delivery", "err", err)
 		}
 	}

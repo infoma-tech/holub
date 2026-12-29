@@ -34,7 +34,7 @@ Verdicts and measurements: [spikes.md](spikes.md).
 
 **Done when:** Thunderbird, Apple Mail and iOS Mail set up the account automatically, and their mail passes DMARC at Gmail.
 
-### M3. Web interface
+### M3. Web interface (code done, waiting for a day of real use)
 
 - Login and sessions.
 - Mail: mailbox list, threads, reader, composer with attachments, reply and forward, search, live updates.

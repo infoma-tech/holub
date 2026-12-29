@@ -24,6 +24,15 @@ func admin(ctx context.Context, w io.Writer, st *store.Store, args []string) err
 		return st.AddAccount(ctx, rest[0])
 	case command == "account list" && len(rest) == 0:
 		return list(ctx, w, st.Accounts)
+	case command == "account password" && len(rest) == 1:
+		password, err := st.ResetWebPassword(ctx, rest[0])
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(w, password)
+		return err
+	case (command == "account grant" || command == "account revoke") && len(rest) == 1:
+		return st.SetAdmin(ctx, rest[0], command == "account grant")
 	case command == "alias add" && len(rest) == 2:
 		return st.AddAlias(ctx, rest[0], rest[1])
 	case command == "alias remove" && len(rest) == 1:

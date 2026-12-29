@@ -94,7 +94,7 @@ func (s *submitter) Mail(from string, _ *smtp.MailOptions) error {
 	if err != nil {
 		return refuse(501, smtp.EnhancedCode{5, 1, 7}, "Bad sender address")
 	}
-	if err := s.checkOwner(from); err != nil {
+	if err := s.sub.checkOwner(s.account, from); err != nil {
 		return err
 	}
 	s.from = a
@@ -102,35 +102,42 @@ func (s *submitter) Mail(from string, _ *smtp.MailOptions) error {
 }
 
 // checkOwner lets users write only in their own name.
-func (s *submitter) checkOwner(addr string) error {
-	id, err := s.sub.Store.Lookup(context.Background(), addr)
-	if err == nil && id == s.account {
+func (sub *Submission) checkOwner(account int64, addr string) error {
+	id, err := sub.Store.Lookup(context.Background(), addr)
+	if err == nil && id == account {
 		return nil
 	}
 	if err == nil || errors.Is(err, store.ErrNoDomain) || errors.Is(err, store.ErrNoAddress) || errors.Is(err, address.ErrInvalid) {
 		return refuse(550, smtp.EnhancedCode{5, 7, 1}, "This is not an address of your account")
 	}
-	s.log.Error("look up sender", "err", err)
+	sub.Log.Error("look up sender", "err", err)
 	return tryLater()
 }
 
 func (s *submitter) Rcpt(to string, _ *smtp.RcptOptions) error {
+	to, err := s.sub.CheckRecipient(to)
+	if err == nil && !slices.Contains(s.recipients, to) {
+		s.recipients = append(s.recipients, to)
+	}
+	return err
+}
+
+// CheckRecipient returns an address in its usual form, or an *smtp.SMTPError if
+// no mail can go there.
+func (sub *Submission) CheckRecipient(to string) (string, error) {
 	a, err := address.Parse(to)
 	if err != nil {
-		return refuse(501, smtp.EnhancedCode{5, 1, 3}, "Bad recipient address")
+		return "", refuse(501, smtp.EnhancedCode{5, 1, 3}, "Bad recipient address")
 	}
-	_, err = s.sub.Store.Lookup(context.Background(), to)
+	_, err = sub.Store.Lookup(context.Background(), to)
 	switch {
 	case errors.Is(err, store.ErrNoAddress): // in a domain of this server
-		return refuse(550, smtp.EnhancedCode{5, 1, 1}, "No such address")
+		return "", refuse(550, smtp.EnhancedCode{5, 1, 1}, "No such address")
 	case err != nil && !errors.Is(err, store.ErrNoDomain):
-		s.log.Error("look up recipient", "err", err)
-		return tryLater()
+		sub.Log.Error("look up recipient", "err", err)
+		return "", tryLater()
 	}
-	if !slices.Contains(s.recipients, a.String()) {
-		s.recipients = append(s.recipients, a.String())
-	}
-	return nil
+	return a.String(), nil
 }
 
 func (s *submitter) Data(r io.Reader) error {
@@ -139,15 +146,54 @@ func (s *submitter) Data(r io.Reader) error {
 		return err
 	}
 	defer discard(f)
+	return s.sub.submit(s.log, Mail{Account: s.account, Sender: s.from.String(), Recipients: s.recipients}, "ESMTPSA", f, size)
+}
+
+// Mail is a message to send, without its content.
+type Mail struct {
+	Account    int64
+	Sender     string
+	Recipients []string // checked with CheckRecipient
+}
+
+const viaWeb = "HTTP"
+
+// Submit sends a message that the user wrote here and not in a mail program. If
+// the message is refused, the error is an *smtp.SMTPError, and if it was sent
+// before, store.ErrSent.
+func (sub *Submission) Submit(m Mail, write func(io.Writer) error) error {
+	f, err := os.CreateTemp(sub.TempDir, "web-")
+	if err != nil {
+		return err
+	}
+	defer discard(f)
+	w := bufio.NewWriter(f)
+	if err := write(w); err != nil {
+		return err
+	}
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	size, err := f.Seek(0, io.SeekEnd)
+	if err != nil {
+		return err
+	}
+	if size > maxMessage {
+		return refuse(552, smtp.EnhancedCode{5, 3, 4}, "The message is too large")
+	}
+	return sub.submit(sub.Log, m, viaWeb, f, size)
+}
+
+func (sub *Submission) submit(log *slog.Logger, m Mail, protocol string, f *os.File, size int64) error {
 	from, err := fromAddress(io.NewSectionReader(f, 0, size))
 	if err != nil {
 		return refuse(550, smtp.EnhancedCode{5, 6, 0}, "The message needs one From header with one address")
 	}
-	if err := s.checkOwner(from); err != nil {
+	if err := sub.checkOwner(m.Account, from); err != nil {
 		return err
 	}
 	id := strings.ToLower(rand.Text())
-	header, public, bodyAt, err := s.completeHeader(f, id)
+	header, public, bodyAt, err := sub.completeHeader(f, id, protocol)
 	if err != nil {
 		return refuse(550, smtp.EnhancedCode{5, 6, 0}, err.Error())
 	}
@@ -158,20 +204,20 @@ func (s *submitter) Data(r io.Reader) error {
 	if err != nil {
 		return refuse(550, smtp.EnhancedCode{5, 6, 0}, "Bad From address")
 	}
-	keys, err := s.sub.Store.DKIMKeys(ctx, domain)
+	keys, err := sub.Store.DKIMKeys(ctx, domain)
 	if err != nil {
-		s.log.Error("load dkim keys", "err", err)
+		log.Error("load dkim keys", "err", err)
 		return tryLater()
 	}
 	signatures, err := sign(io.MultiReader(bytes.NewReader(public), body()), domain, keys)
 	if err != nil {
-		s.log.Error("sign message", "err", err)
+		log.Error("sign message", "err", err)
 		return tryLater()
 	}
 
-	account, release, err := s.sub.Store.Account(ctx, s.account)
+	account, release, err := sub.Store.Account(ctx, m.Account)
 	if err != nil {
-		s.log.Error("open account", "err", err)
+		log.Error("open account", "err", err)
 		return tryLater()
 	}
 	defer release()
@@ -179,22 +225,25 @@ func (s *submitter) Data(r io.Reader) error {
 		ID:         id,
 		Copy:       io.MultiReader(bytes.NewReader(header), body()),
 		Message:    io.MultiReader(strings.NewReader(signatures), bytes.NewReader(public), body()),
-		Sender:     s.from.String(),
-		Recipients: s.recipients,
+		Sender:     m.Sender,
+		Recipients: m.Recipients,
+		Draft:      protocol == viaWeb,
 	})
-	if err != nil {
-		s.log.Error("submit", "err", err)
+	if errors.Is(err, store.ErrSent) {
+		return err
+	} else if err != nil {
+		log.Error("submit", "err", err)
 		return tryLater()
 	}
-	s.log.Info("message submitted", "id", id, "from", s.from.String(), "to", s.recipients)
-	s.sub.Queued(s.account)
+	log.Info("message submitted", "id", id, "from", m.Sender, "to", m.Recipients)
+	sub.Queued(m.Account)
 	return nil
 }
 
 // completeHeader adds what every message needs and the program left out. It
 // returns the header for the Sent copy, the public one without Bcc, and where
 // the body starts.
-func (s *submitter) completeHeader(f *os.File, id string) (header, public []byte, bodyAt int64, err error) {
+func (sub *Submission) completeHeader(f *os.File, id, protocol string) (header, public []byte, bodyAt int64, err error) {
 	r := bufio.NewReader(io.NewSectionReader(f, 0, maxHeader))
 	have := map[string]bool{}
 	var all, shown bytes.Buffer
@@ -226,12 +275,12 @@ func (s *submitter) completeHeader(f *os.File, id string) (header, public []byte
 	}
 	now := time.Now().Format(dateFormat)
 	// Without the user's IP address, which is nobody's business.
-	added := fmt.Sprintf("Received: by %s with ESMTPSA id %s;\r\n\t%s\r\n", s.sub.Hostname, id, now)
+	added := fmt.Sprintf("Received: by %s with %s id %s;\r\n\t%s\r\n", sub.Hostname, protocol, id, now)
 	if !have["Date"] {
 		added += "Date: " + now + "\r\n"
 	}
 	if !have["Message-Id"] {
-		added += "Message-ID: <" + id + "@" + s.sub.Hostname + ">\r\n"
+		added += "Message-ID: <" + id + "@" + sub.Hostname + ">\r\n"
 	}
 	finish := func(b *bytes.Buffer) []byte { return []byte(added + b.String() + "\r\n") }
 	return finish(&all), finish(&shown), bodyAt, nil

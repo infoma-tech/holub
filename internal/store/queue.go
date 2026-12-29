@@ -17,6 +17,9 @@ type Submission struct {
 	Message    io.Reader // for the recipients
 	Sender     string
 	Recipients []string
+	// Draft says that it was written here. It is then sent only once, and the
+	// draft with its Message-ID goes away.
+	Draft bool
 }
 
 // Delivery is a message on its way to one or more recipients in one domain.
@@ -47,7 +50,17 @@ func (a *Account) Submit(ctx context.Context, s Submission) error {
 	}
 	defer out.discard()
 	now := time.Now()
-	return a.update(ctx, func(tx *sql.Tx) error {
+	var blobs []string
+	err = a.update(ctx, func(tx *sql.Tx) error {
+		if s.Draft {
+			// A second click on "Send" must not send twice.
+			if err := checkUnsent(ctx, tx, sent.info.messageID); err != nil {
+				return err
+			}
+			if blobs, err = destroyDrafts(ctx, tx, sent.info.messageID); err != nil {
+				return err
+			}
+		}
 		mailbox, err := mailboxWithRole(ctx, tx, Sent)
 		if err != nil {
 			return err
@@ -71,6 +84,38 @@ func (a *Account) Submit(ctx context.Context, s Submission) error {
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	return a.dropBlobs(ctx, blobs)
+}
+
+// Outgoing is a recipient that still has to get a message.
+type Outgoing struct {
+	Sender, Recipient string
+	CreatedAt, NextAt time.Time
+	Attempts          int
+	Error             string // of the last attempt
+}
+
+// Outgoing lists what waits in the queue.
+func (a *Account) Outgoing(ctx context.Context) ([]Outgoing, error) {
+	rows, err := a.db.QueryContext(ctx, `SELECT sender, recipient, created_at, next_at, attempts, error FROM outgoing ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var list []Outgoing
+	for rows.Next() {
+		var o Outgoing
+		var created, next int64
+		if err := rows.Scan(&o.Sender, &o.Recipient, &created, &next, &o.Attempts, &o.Error); err != nil {
+			return nil, err
+		}
+		o.CreatedAt, o.NextAt = time.Unix(created, 0), time.Unix(next, 0)
+		list = append(list, o)
+	}
+	return list, rows.Err()
 }
 
 // NextDelivery returns when something is due, or ok = false if nothing waits.
@@ -116,10 +161,11 @@ func (a *Account) ClaimDeliveries(ctx context.Context, now time.Time, lease time
 	return list, err
 }
 
-// RetryDelivery sets when to try some recipients of a delivery again.
-func (a *Account) RetryDelivery(ctx context.Context, recipients []int64, at time.Time) error {
+// RetryDelivery sets when to try some recipients of a delivery again, after an
+// attempt that failed for the given reason.
+func (a *Account) RetryDelivery(ctx context.Context, recipients []int64, at time.Time, reason string) error {
 	return a.update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE outgoing SET next_at = ? WHERE id IN (SELECT value FROM json_each(?))`, at.Unix(), encodeIDs(recipients))
+		_, err := tx.ExecContext(ctx, `UPDATE outgoing SET next_at = ?, error = ? WHERE id IN (SELECT value FROM json_each(?))`, at.Unix(), reason, encodeIDs(recipients))
 		return err
 	})
 }

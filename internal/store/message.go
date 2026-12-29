@@ -315,6 +315,9 @@ func destroy(ctx context.Context, tx *sql.Tx, where string, args ...any) (blobs 
 // IsGone tells whether an error means that a message was just destroyed.
 func IsGone(err error) bool { return errors.Is(err, fs.ErrNotExist) }
 
+// nullTime is the opposite of unixTime.
+func nullTime(t time.Time) sql.NullInt64 { return sql.NullInt64{Int64: t.Unix(), Valid: !t.IsZero()} }
+
 // unixTime returns the zero time for a missing value.
 func unixTime(t sql.NullInt64) time.Time {
 	if !t.Valid {

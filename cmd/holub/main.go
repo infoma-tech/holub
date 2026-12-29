@@ -23,6 +23,9 @@ const usage = `usage: holub [-config file] <command>
   admin domain list
   admin account add <address>    create an account
   admin account list
+  admin account password <address>           set a new password for the web interface
+  admin account grant <address>              let the owner administer the server
+  admin account revoke <address>
   admin alias add <alias> <address>
   admin alias remove <alias>
   admin alias list

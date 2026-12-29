@@ -1,0 +1,367 @@
+package web
+
+import (
+	"context"
+	"net/url"
+	"strconv"
+
+	"github.com/infoma-tech/ruta"
+
+	"github.com/infoma-tech/holub/internal/discovery"
+	"github.com/infoma-tech/holub/internal/store"
+)
+
+templ settingsPage(active string) {
+	@ruta.PageHead(ruta.PageHeadProps{Title: tr(ctx, "Settings", "Налаштування")})
+	@ruta.SectionLayout(ruta.SectionLayoutProps{Label: tr(ctx, "Settings", "Налаштування"), Items: []ruta.NavItem{
+		{Label: tr(ctx, "Profile", "Профіль"), Href: "/settings", Icon: ruta.IconUser, Active: active == "profile"},
+		{Label: tr(ctx, "Mail programs", "Поштові програми"), Href: "/settings/devices", Icon: ruta.IconPhone, Active: active == "devices"},
+		{Label: tr(ctx, "Folders", "Папки"), Href: "/settings/folders", Icon: ruta.IconFileText, Active: active == "folders"},
+	}}) {
+		@ruta.Stack(ruta.StackProps{}) {
+			{ children... }
+		}
+	}
+}
+
+templ save(label string) {
+	@ruta.FormActions(ruta.FormActionsProps{}) {
+		@ruta.Button(ruta.ButtonProps{Variant: ruta.Primary, Type: ruta.ButtonSubmit}) {
+			{ label }
+		}
+	}
+}
+
+templ profilePage(u store.User) {
+	@settingsPage("profile") {
+		@ruta.Card(ruta.CardProps{Title: tr(ctx, "Profile", "Профіль")}) {
+			<form { post("/settings/profile")... }>
+				@ruta.FormGrid() {
+					@ruta.Input(ruta.InputProps{FieldProps: ruta.FieldProps{Name: "name", Label: tr(ctx, "Name", "Ім'я"),
+						Hint: tr(ctx, "Recipients see it next to your address.", "Одержувачі бачать його поруч з адресою.")}, Value: u.Name, Autocomplete: ruta.AutocompleteName})
+					@ruta.Select(ruta.SelectProps{FieldProps: ruta.FieldProps{Name: "language", Label: tr(ctx, "Language", "Мова")}, Value: u.Language, Options: []ruta.Option{
+						{Value: "", Label: tr(ctx, "Same as the browser", "Як у браузері")}, {Value: "uk", Label: "Українська"}, {Value: "en", Label: "English"}}})
+					@save(tr(ctx, "Save", "Зберегти"))
+				}
+			</form>
+		}
+		@ruta.Card(ruta.CardProps{Title: tr(ctx, "Your addresses", "Ваші адреси"), Description: tr(ctx, "An administrator can add more.", "Додати інші може адміністратор.")}) {
+			<ul class="plain">
+				for _, a := range u.Addresses {
+					<li>{ a }</li>
+				}
+			</ul>
+		}
+		@ruta.Card(ruta.CardProps{Title: tr(ctx, "Password", "Пароль"), Description: tr(ctx, "For this website. Mail programs have passwords of their own.", "Для цього сайту. Поштові програми мають окремі паролі.")}) {
+			<form { post("/settings/password")... }>
+				@ruta.FormGrid() {
+					@ruta.Input(ruta.InputProps{FieldProps: ruta.FieldProps{Name: "current", Label: tr(ctx, "Current password", "Поточний пароль"), Required: true},
+						Type: ruta.InputPassword, Autocomplete: ruta.AutocompleteCurrentPassword})
+					@ruta.Input(ruta.InputProps{FieldProps: ruta.FieldProps{Name: "new", Label: tr(ctx, "New password", "Новий пароль"), Required: true,
+						Hint: tr(ctx, "At least 10 characters.", "Щонайменше 10 символів.")}, Type: ruta.InputPassword, Autocomplete: ruta.AutocompleteNewPassword, Reveal: true,
+						Attrs: templ.Attributes{"minlength": strconv.Itoa(store.MinPassword)}})
+					@save(tr(ctx, "Change password", "Змінити пароль"))
+				}
+			</form>
+		}
+	}
+}
+
+type devicesProps struct {
+	User     store.User
+	Hostname string
+	Ready    bool // mail programs can log in
+	Devices  []string
+	New      string // the device that was just added
+	Password string
+}
+
+templ devicesPage(p devicesProps) {
+	@settingsPage("devices") {
+		if !p.Ready {
+			@ruta.Callout(ruta.CalloutProps{Tone: ruta.Warning}) {
+				{ tr(ctx, "The server has no TLS certificate, so mail programs cannot sign in yet.", "Сервер не має сертифіката TLS, тому поштові програми поки не можуть увійти.") }
+			}
+		}
+		if p.Password != "" {
+			@ruta.Card(ruta.CardProps{Title: p.New, Description: tr(ctx, "Copy the password now: it will not be shown again.", "Скопіюйте пароль зараз: більше його не буде показано.")}) {
+				@ruta.FormGrid() {
+					@ruta.CopyField(ruta.CopyFieldProps{FieldProps: ruta.FieldProps{Name: "app-password", Label: tr(ctx, "Password", "Пароль")}, Value: p.Password})
+					@ruta.CopyField(ruta.CopyFieldProps{FieldProps: ruta.FieldProps{Name: "app-user", Label: tr(ctx, "User name", "Ім'я користувача")}, Value: p.User.Address})
+				}
+			}
+		}
+		@ruta.Card(ruta.CardProps{Title: tr(ctx, "Devices", "Пристрої"), Description: tr(ctx, "Every phone or program gets its own password, so you can take away the access of one alone.", "Кожен телефон чи програма має свій пароль, тож доступ можна забрати лише в одного.")}) {
+			if len(p.Devices) > 0 {
+				<ul class="plain">
+					for _, d := range p.Devices {
+						<li>
+							<span>{ d }</span>
+							<form { post("/settings/devices/remove")... }>
+								<input type="hidden" name="name" value={ d }/>
+								@ruta.ConfirmButton(ruta.ConfirmButtonProps{ButtonProps: ruta.ButtonProps{Variant: ruta.Ghost, Size: ruta.Small, Type: ruta.ButtonSubmit},
+									Question: tr(ctx, "Take away the access of ", "Забрати доступ у ") + d + "?", ConfirmLabel: tr(ctx, "Take away", "Забрати")}) {
+									{ tr(ctx, "Remove", "Прибрати") }
+								}
+							</form>
+						</li>
+					}
+				</ul>
+			}
+			<form { post("/settings/devices")... }>
+				@ruta.FormGrid() {
+					@ruta.Input(ruta.InputProps{FieldProps: ruta.FieldProps{Name: "name", Label: tr(ctx, "New device", "Новий пристрій"), Hint: tr(ctx, "For example: phone.", "Наприклад: телефон."), Required: true}})
+					@save(tr(ctx, "Create password", "Створити пароль"))
+				}
+			</form>
+		}
+		@ruta.Card(ruta.CardProps{Title: tr(ctx, "Settings for the program", "Параметри для програми"), Description: tr(ctx, "Most programs find them on their own.", "Більшість програм знаходить їх самостійно.")}) {
+			@ruta.Table(ruta.TableProps{Caption: tr(ctx, "Servers", "Сервери"), CaptionHidden: true}) {
+				<tbody>
+					<tr><th scope="row">{ tr(ctx, "Incoming (IMAP)", "Вхідна пошта (IMAP)") }</th><td>{ p.Hostname }</td><td>993, TLS</td></tr>
+					<tr><th scope="row">{ tr(ctx, "Outgoing (SMTP)", "Вихідна пошта (SMTP)") }</th><td>{ p.Hostname }</td><td>465, TLS</td></tr>
+				</tbody>
+			}
+			<p>
+				<a href={ templ.SafeURL("/apple.mobileconfig?address=" + url.QueryEscape(p.User.Address)) } download>{ tr(ctx, "Profile for iPhone, iPad and Mac", "Профіль для iPhone, iPad і Mac") }</a>
+			</p>
+		}
+	}
+}
+
+templ foldersPage(list []mailbox) {
+	@settingsPage("folders") {
+		@ruta.Card(ruta.CardProps{Title: tr(ctx, "Folders", "Папки")}) {
+			if len(list) > 0 {
+				<ul class="plain">
+					for _, m := range list {
+						<li>
+							<span>{ m.Path }</span>
+							<form { post("/settings/folders/remove")... }>
+								<input type="hidden" name="path" value={ m.Path }/>
+								@ruta.ConfirmButton(ruta.ConfirmButtonProps{ButtonProps: ruta.ButtonProps{Variant: ruta.Ghost, Size: ruta.Small, Type: ruta.ButtonSubmit},
+									Question: tr(ctx, "Delete the folder and all mail in it: ", "Видалити папку з усіма листами: ") + m.Path + "?", ConfirmLabel: tr(ctx, "Delete", "Видалити")}) {
+									{ tr(ctx, "Delete", "Видалити") }
+								}
+							</form>
+						</li>
+					}
+				</ul>
+			}
+			<form { post("/settings/folders")... }>
+				@ruta.FormGrid() {
+					@ruta.Input(ruta.InputProps{FieldProps: ruta.FieldProps{Name: "name", Label: tr(ctx, "New folder", "Нова папка"), Required: true,
+						Hint: tr(ctx, "A slash makes a folder inside another: Work/Invoices.", "Скісна риска створює папку в папці: Робота/Рахунки.")}})
+					@save(tr(ctx, "Create folder", "Створити папку"))
+				}
+			</form>
+		}
+	}
+}
+
+func adminTabs(ctx context.Context, active string) []ruta.NavItem {
+	return []ruta.NavItem{
+		{Label: tr(ctx, "Accounts", "Скриньки"), Href: "/admin", Icon: ruta.IconUsers, Active: active == "accounts"},
+		{Label: tr(ctx, "Domains", "Домени"), Href: "/admin/domains", Icon: ruta.IconGlobe, Active: active == "domains"},
+		{Label: tr(ctx, "Queue", "Черга"), Href: "/admin/queue", Icon: ruta.IconHistory, Active: active == "queue"},
+	}
+}
+
+templ adminPage(active string) {
+	@ruta.PageHead(ruta.PageHeadProps{Title: tr(ctx, "Administration", "Адміністрування")})
+	@ruta.SectionLayout(ruta.SectionLayoutProps{Label: tr(ctx, "Administration", "Адміністрування"), Items: adminTabs(ctx, active)}) {
+		@ruta.Stack(ruta.StackProps{}) {
+			{ children... }
+		}
+	}
+}
+
+type accountsProps struct {
+	Users    []store.User
+	New      string // the account that just got a password
+	Password string
+}
+
+templ accountsPage(p accountsProps) {
+	@adminPage("accounts") {
+		if p.Password != "" {
+			@ruta.Card(ruta.CardProps{Title: p.New, Description: tr(ctx, "Pass the password on to the owner. It will not be shown again, and they can change it in the settings.", "Передайте пароль власнику. Більше його не буде показано, а змінити його можна в налаштуваннях.")}) {
+				@ruta.CopyField(ruta.CopyFieldProps{FieldProps: ruta.FieldProps{Name: "web-password", Label: tr(ctx, "Password", "Пароль")}, Value: p.Password})
+			}
+		}
+		@ruta.Card(ruta.CardProps{Title: tr(ctx, "Accounts", "Скриньки"), Flush: true}) {
+			@ruta.Table(ruta.TableProps{Caption: tr(ctx, "Accounts", "Скриньки"), CaptionHidden: true, Stack: true}) {
+				<thead>
+					<tr>
+						<th scope="col">{ tr(ctx, "Address", "Адреса") }</th>
+						<th scope="col">{ tr(ctx, "More addresses", "Інші адреси") }</th>
+						<th scope="col">{ tr(ctx, "Password", "Пароль") }</th>
+					</tr>
+				</thead>
+				<tbody>
+					for _, u := range p.Users {
+						<tr>
+							<td>
+								{ u.Address }
+								if u.Admin {
+									@ruta.Badge(ruta.BadgeProps{Tone: ruta.Info}) {
+										{ tr(ctx, "admin", "адмін") }
+									}
+								}
+								if u.Name != "" {
+									<br/>
+									<span class="muted">{ u.Name }</span>
+								}
+							</td>
+							<td>
+								<ul class="plain">
+									for _, a := range u.Addresses[1:] {
+										<li>
+											<span>{ a }</span>
+											<form { post("/admin/aliases/remove")... }>
+												<input type="hidden" name="alias" value={ a }/>
+												@ruta.ConfirmButton(ruta.ConfirmButtonProps{ButtonProps: ruta.ButtonProps{Variant: ruta.Ghost, Size: ruta.Small, Type: ruta.ButtonSubmit},
+													Question: tr(ctx, "Stop accepting mail for ", "Більше не приймати листи на ") + a + "?", ConfirmLabel: tr(ctx, "Remove", "Прибрати")}) {
+													{ tr(ctx, "Remove", "Прибрати") }
+												}
+											</form>
+										</li>
+									}
+								</ul>
+							</td>
+							<td>
+								<form { post("/admin/accounts/reset")... }>
+									<input type="hidden" name="address" value={ u.Address }/>
+									@ruta.ConfirmButton(ruta.ConfirmButtonProps{ButtonProps: ruta.ButtonProps{Size: ruta.Small, Type: ruta.ButtonSubmit},
+										Question: tr(ctx, "Give a new password to ", "Створити новий пароль для ") + u.Address + "?", ConfirmLabel: tr(ctx, "New password", "Новий пароль")}) {
+										{ tr(ctx, "New password", "Новий пароль") }
+									}
+								</form>
+							</td>
+						</tr>
+					}
+				</tbody>
+			}
+		}
+		@ruta.Card(ruta.CardProps{Title: tr(ctx, "New account", "Нова скринька")}) {
+			<form { post("/admin/accounts")... }>
+				@ruta.FormGrid() {
+					@ruta.Input(ruta.InputProps{FieldProps: ruta.FieldProps{Name: "address", Label: tr(ctx, "Address", "Адреса"), Required: true}, Type: ruta.InputEmail})
+					@save(tr(ctx, "Create account", "Створити скриньку"))
+				}
+			</form>
+		}
+		@ruta.Card(ruta.CardProps{Title: tr(ctx, "One more address", "Ще одна адреса"), Description: tr(ctx, "Mail for it goes to an existing account.", "Листи на неї потраплятимуть до наявної скриньки.")}) {
+			<form { post("/admin/aliases")... }>
+				@ruta.FormGrid() {
+					@ruta.Input(ruta.InputProps{FieldProps: ruta.FieldProps{Name: "alias", Label: tr(ctx, "New address", "Нова адреса"), Required: true}, Type: ruta.InputEmail})
+					@ruta.Select(ruta.SelectProps{FieldProps: ruta.FieldProps{Name: "address", ID: "alias-to", Label: tr(ctx, "Account", "Скринька")}, Options: mainAddresses(p.Users)})
+					@save(tr(ctx, "Add address", "Додати адресу"))
+				}
+			</form>
+		}
+	}
+}
+
+func mainAddresses(users []store.User) []ruta.Option {
+	var list []string
+	for _, u := range users {
+		list = append(list, u.Address)
+	}
+	return options(list)
+}
+
+type domainsProps struct {
+	Domains  []string
+	Open     string
+	Hostname string
+	Records  discovery.Records
+}
+
+templ domainsPage(p domainsProps) {
+	@adminPage("domains") {
+		if len(p.Domains) > 1 {
+			<ul class="plain">
+				for _, d := range p.Domains {
+					<li>
+						<a href={ templ.SafeURL("/admin/domains/" + d) }
+							if d == p.Open {
+								aria-current="page"
+							}
+						>{ d }</a>
+					</li>
+				}
+			</ul>
+		}
+		if p.Open != "" {
+			@ruta.Card(ruta.CardProps{Title: tr(ctx, "DNS records for ", "Записи DNS для ") + p.Open, Flush: true,
+				Description: tr(ctx, "Publish them where the domain is registered. Ask the owner of the IP address to point its reverse DNS to ", "Опублікуйте їх там, де зареєстровано домен. Власника IP-адреси попросіть спрямувати зворотний DNS на ") + p.Hostname + "."}) {
+				@records(p.Records.Server, p.Records.Mail, p.Records.Discovery)
+			}
+		}
+		@ruta.Card(ruta.CardProps{Title: tr(ctx, "New domain", "Новий домен")}) {
+			<form { post("/admin/domains")... }>
+				@ruta.FormGrid() {
+					@ruta.Input(ruta.InputProps{FieldProps: ruta.FieldProps{Name: "domain", Label: tr(ctx, "Domain", "Домен"), Required: true}, Placeholder: "example.org"})
+					@save(tr(ctx, "Add domain", "Додати домен"))
+				}
+			</form>
+		}
+	}
+}
+
+templ records(groups ...[]discovery.Record) {
+	@ruta.Table(ruta.TableProps{Caption: tr(ctx, "DNS records", "Записи DNS"), CaptionHidden: true, Stack: true}) {
+		<thead>
+			<tr>
+				<th scope="col">{ tr(ctx, "Name", "Ім'я") }</th>
+				<th scope="col">{ tr(ctx, "Type", "Тип") }</th>
+				<th scope="col">{ tr(ctx, "Value", "Значення") }</th>
+			</tr>
+		</thead>
+		<tbody>
+			for _, list := range groups {
+				for _, r := range list {
+					<tr>
+						<td class="code">{ r.Name }</td>
+						<td>{ r.Type }</td>
+						<td class="code">{ r.Value }</td>
+					</tr>
+				}
+			}
+		</tbody>
+	}
+}
+
+templ queuePage(list []store.Outgoing) {
+	@adminPage("queue") {
+		if len(list) == 0 {
+			@ruta.EmptyState(ruta.EmptyStateProps{Icon: ruta.IconCircleCheck, Title: tr(ctx, "Everything is delivered", "Усе доставлено")})
+		} else {
+			@ruta.Card(ruta.CardProps{Title: tr(ctx, "Waiting mail", "Листи в черзі"), Flush: true}) {
+				@ruta.Table(ruta.TableProps{Caption: tr(ctx, "Waiting mail", "Листи в черзі"), CaptionHidden: true, Stack: true}) {
+					<thead>
+						<tr>
+							<th scope="col">{ tr(ctx, "From", "Від") }</th>
+							<th scope="col">{ tr(ctx, "To", "Кому") }</th>
+							<th scope="col">{ tr(ctx, "Attempts", "Спроби") }</th>
+							<th scope="col">{ tr(ctx, "Next", "Наступна") }</th>
+							<th scope="col">{ tr(ctx, "Last problem", "Остання проблема") }</th>
+						</tr>
+					</thead>
+					<tbody>
+						for _, o := range list {
+							<tr>
+								<td>{ o.Sender }</td>
+								<td>{ o.Recipient }</td>
+								<td>{ strconv.Itoa(o.Attempts) }</td>
+								<td>{ longTime(ctx, o.NextAt) }</td>
+								<td>{ o.Error }</td>
+							</tr>
+						}
+					</tbody>
+				}
+			}
+		}
+	}
+}

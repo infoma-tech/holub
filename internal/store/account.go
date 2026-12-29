@@ -42,16 +42,21 @@ type Account struct {
 }
 
 type Message struct {
-	ID         int64
-	UID        uint32
-	Blob       string // names the raw message, see OpenBlob
-	Size       int64
-	Thread     int64
-	Subject    string
-	Sender     string
-	Recipients string
-	SentAt     time.Time // from the Date header; zero if missing
-	ReceivedAt time.Time
+	ID          int64
+	Mailbox     int64
+	UID         uint32
+	Flags       []string
+	Blob        string // names the raw message, see OpenBlob
+	Size        int64
+	Thread      int64
+	MessageID   string // without angle brackets
+	Subject     string
+	Sender      string
+	Recipients  string
+	SentAt      time.Time // from the Date header; zero if missing
+	ReceivedAt  time.Time
+	Preview     string // the first words of the text
+	Attachments bool
 }
 
 func openAccount(ctx context.Context, dir string, create bool) (*Account, error) {
@@ -189,16 +194,13 @@ func insertRow(ctx context.Context, tx *sql.Tx, info info, blob string, size, ma
 	if err != nil {
 		return 0, err
 	}
-	var sentAt sql.NullInt64
-	if !info.date.IsZero() {
-		sentAt = sql.NullInt64{Int64: info.date.Unix(), Valid: true}
-	}
 	// The change needs the message's id and the message needs the change's
 	// modseq, so the message gets its modseq and thread afterwards.
 	res, err := tx.ExecContext(ctx, `INSERT INTO message
-		(mailbox, uid, blob, size, thread, message_id, subject, sender, recipients, sent_at, received_at, flags, modseq)
-		VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, 0)`,
-		mailbox, uid, blob, size, info.messageID, info.subject, info.sender, info.recipients, sentAt, receivedAt, encodeFlags(flags))
+		(mailbox, uid, blob, size, thread, message_id, subject, sender, recipients, sent_at, received_at, flags, preview, attachments, modseq)
+		VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+		mailbox, uid, blob, size, info.messageID, info.subject, info.sender, info.recipients, nullTime(info.date), receivedAt, encodeFlags(flags),
+		preview(info.text), info.attachments)
 	if err != nil {
 		return 0, err
 	}
@@ -216,9 +218,22 @@ func insertRow(ctx context.Context, tx *sql.Tx, info info, blob string, size, ma
 	if _, err := tx.ExecContext(ctx, `UPDATE message SET thread = ?, modseq = ? WHERE id = ?`, thread, modseq, id); err != nil {
 		return 0, err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO search (rowid, subject, sender, recipients, body) VALUES (?, ?, ?, ?, ?)`,
+	return uid, index(ctx, tx, id, info)
+}
+
+func index(ctx context.Context, tx *sql.Tx, id int64, info info) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO search (rowid, subject, sender, recipients, body) VALUES (?, ?, ?, ?, ?)`,
 		id, info.subject, info.sender, info.recipients, info.text)
-	return uid, err
+	return err
+}
+
+// preview returns the first words of a text.
+func preview(text string) string {
+	if len(text) > 2000 {
+		text = strings.ToValidUTF8(text[:2000], "")
+	}
+	words := []rune(strings.Join(strings.Fields(text), " "))
+	return string(words[:min(len(words), 200)])
 }
 
 // findThread returns the thread of the newest message that the references
@@ -240,7 +255,8 @@ func findThread(ctx context.Context, tx *sql.Tx, references []string) (int64, er
 	return thread, err
 }
 
-const messageColumns = `m.id, m.uid, m.blob, m.size, m.thread, m.subject, m.sender, m.recipients, m.sent_at, m.received_at`
+const messageColumns = `m.id, m.uid, m.blob, m.size, m.thread, m.subject, m.sender, m.recipients, m.sent_at, m.received_at,
+	m.mailbox, m.flags, m.message_id, m.preview, m.attachments`
 
 // Messages lists the messages of the mailbox with the given role by UID.
 func (a *Account) Messages(ctx context.Context, role Role) ([]Message, error) {
@@ -273,7 +289,12 @@ func (a *Account) messages(ctx context.Context, query string, args ...any) ([]Me
 		var m Message
 		var received int64
 		var sent sql.NullInt64
-		if err := rows.Scan(&m.ID, &m.UID, &m.Blob, &m.Size, &m.Thread, &m.Subject, &m.Sender, &m.Recipients, &sent, &received); err != nil {
+		var flags string
+		if err := rows.Scan(&m.ID, &m.UID, &m.Blob, &m.Size, &m.Thread, &m.Subject, &m.Sender, &m.Recipients, &sent, &received,
+			&m.Mailbox, &flags, &m.MessageID, &m.Preview, &m.Attachments); err != nil {
+			return nil, err
+		}
+		if m.Flags, err = decodeFlags(flags); err != nil {
 			return nil, err
 		}
 		m.ReceivedAt = time.Unix(received, 0).UTC()

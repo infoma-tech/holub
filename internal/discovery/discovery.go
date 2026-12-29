@@ -32,14 +32,13 @@ func Policy(hostname string) (text, id string) {
 	return text, hex.EncodeToString(sum[:8])
 }
 
-func (h *Handler) ServeMux() *http.ServeMux {
-	mux := http.NewServeMux()
+// Register adds the pages, which need no login.
+func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprintln(w, "ok") })
 	mux.HandleFunc("GET /.well-known/mta-sts.txt", h.policy)
 	mux.HandleFunc("GET /mail/config-v1.1.xml", h.autoconfig)
 	mux.HandleFunc("GET /.well-known/autoconfig/mail/config-v1.1.xml", h.autoconfig)
 	mux.HandleFunc("GET /apple.mobileconfig", h.profile)
-	return mux
 }
 
 // domain returns the served domain that the request's host is about, or answers

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -21,7 +22,8 @@ func TestHandler(t *testing.T) {
 	if err := st.AddDomain(t.Context(), "example.org"); err != nil {
 		t.Fatal(err)
 	}
-	mux := (&Handler{Hostname: "mx.example.org", Store: st, Log: slog.New(slog.DiscardHandler)}).ServeMux()
+	mux := http.NewServeMux()
+	(&Handler{Hostname: "mx.example.org", Store: st, Log: slog.New(slog.DiscardHandler)}).Register(mux)
 	for url, want := range map[string]string{
 		"http://mta-sts.example.org/.well-known/mta-sts.txt":                    "mx: mx.example.org\r\n",
 		"http://mta-sts.example.net/.well-known/mta-sts.txt":                    "",

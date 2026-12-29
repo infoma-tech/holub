@@ -1,6 +1,6 @@
 # Architecture
 
-Status: draft, 2026-12-29. The libraries and the storage design were tested in [M0](spikes.md). `store`, `smtp`, `outbound`, `imap` and `discovery` are written; `web` and the sections about it, JMAP, Helm and backup are a plan.
+Status: draft, 2026-12-29. The libraries and the storage design were tested in [M0](spikes.md). Everything up to M3 is written, with the web interface; JMAP, Helm, backup and scaling out are a plan.
 
 Holub is a small self-hosted mail server in one Go binary. It does few things and does them well: receive and send mail directly, serve IMAP and JMAP, and give people a fast, good-looking web interface.
 
@@ -36,7 +36,8 @@ Packages around one store, all under `internal/`:
 | `outbound` | Durable queue and delivery to remote MX hosts, retries, bounces |
 | `imap` | IMAP server over `store`. Each session keeps its own list of the open mailbox and follows the change log, so sessions share no state |
 | `discovery` | HTTP: autoconfig, Apple profile, MTA-STS policy |
-| `web` | HTTP: web interface, JMAP |
+| `web` | HTTP: web interface, later JMAP |
+| `message` | Reads and writes messages: text, HTML, attachments. Makes HTML mail safe to show |
 
 Plus `address`, `config` and `cmd/holub` (`serve`, `admin`, `dns`, `import`, `backup`).
 
@@ -53,7 +54,6 @@ Holub writes the server logic and reuses tested protocol code:
 | SMTP and IMAP servers, SMTP client | `github.com/emersion/go-smtp`, `github.com/emersion/go-imap/v2` |
 | Storage | `modernc.org/sqlite` (pure Go, static binary) |
 | UI | `github.com/a-h/templ`, `github.com/infoma-tech/ruta` (Datastar included) |
-| HTML mail sanitizing | `github.com/microcosm-cc/bluemonday` |
 
 `go-imap/v2` is still beta, and its server has no CONDSTORE or QRESYNC. Mail clients work without them, only with slower resync of large mailboxes, so the MVP leaves them out. It passed `imaptest` well enough to build on (see [M0 spikes](spikes.md)).
 
@@ -150,14 +150,21 @@ The server answers `250` only after every recipient's copy is on disk; if one wr
 
 ## Web interface
 
-The part of the product people see every day, so it gets the most design attention.
+What makes mailflare feel good is the bar: a calm layout, instant reactions, keyboard control.
 
-- templ + Datastar + ruta. Server-rendered, live updates over SSE, no SPA, no JS build.
-- Three views: mail (mailbox list, threaded message list, reader, composer), settings (password, app passwords, addresses), admin (domains, accounts, DKIM, queue, DNS records to publish).
-- Keyboard shortcuts, fast search, light and dark themes, works on a phone.
-- HTML mail is sanitized and shown in a sandboxed iframe; remote images load only after the reader allows them.
-- English and Ukrainian.
-- Generic components the mail UI needs (split view, list rows, address input) go into ruta, not into Holub.
+- templ + Datastar + ruta. Server-rendered, no SPA, no JS build. One small script of our own (`app.js`) covers what is left: links, keys, autosave, the size of message frames.
+- Three views: mail (mailboxes, threads, reader, composer), settings (profile, password, mail programs, folders), admin (accounts, addresses, domains with the DNS records to publish, queue).
+- **Every state has a URL**, and the server renders it as a whole page. An open page asks for the next one with Datastar, which changes only what differs. Links, the result of an action and new mail all go this one way, so there is no second set of code for partial updates.
+- **Live updates:** the page listens to a stream (`/events`) that only says "something changed" with the number of the last change, and then asks for its own URL again. It never does so while the user is writing.
+- **HTML mail** is the riskiest input there is, so there are three walls: our sanitizer drops scripts, forms and event handlers and takes remote pictures out; the page of the message has a content security policy that allows neither scripts nor connections; and it stands in a sandboxed frame. Remote pictures load only after the reader asks for them. Attachments are always downloads, except pictures.
+- Text from messages goes only into elements and plain attributes, never into Datastar expressions, which are code.
+- **The composer writes plain text.** Drafts are saved a second after the last change, in the same Drafts mailbox that IMAP shows. A message keeps its Message-ID from the first save, so a double click or a late save cannot send or store it twice.
+- **Login:** a web password for each account, hashed with argon2id, and separate from app passwords: a stolen phone does not open the settings. Sessions last 30 days, and a new password ends them all. Guessing is slowed down by address. Requests from other sites that change something are refused.
+- Keyboard shortcuts for common actions, fast search, light and dark themes, works well on a phone.
+- Generic components the mail pages needed (split view, list rows, star) live in `app.css` for now and should move to ruta.
+- English and Ukrainian. The language follows the browser or the setting; both texts stand side by side in the code.
+
+With 100,000 messages in one mailbox the list takes about 40 ms and an open thread about 55 ms.
 
 ## JMAP
 

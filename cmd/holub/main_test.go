@@ -82,6 +82,28 @@ func TestDNSRecordsMatchKeys(t *testing.T) {
 	}
 }
 
+func TestWebAccess(t *testing.T) {
+	st, err := store.Open(t.Context(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	var out strings.Builder
+	for _, args := range []string{"domain add example.org", "account add ann@example.org", "account grant ann@example.org", "account password ann@example.org"} {
+		if err := admin(t.Context(), &out, st, strings.Fields(args)); err != nil {
+			t.Fatalf("%s: %v", args, err)
+		}
+	}
+	password := strings.TrimSpace(out.String())
+	id, err := st.WebLogin(t.Context(), "ann@example.org", password)
+	if err != nil {
+		t.Fatalf("login with %q: %v", password, err)
+	}
+	if u, err := st.User(t.Context(), id); err != nil || !u.Admin {
+		t.Errorf("user: %+v, %v", u, err)
+	}
+}
+
 func TestUsage(t *testing.T) {
 	for _, args := range [][]string{nil, {"domain"}, {"domain", "add"}, {"alias", "add", "a@example.org"}, {"nothing", "here"}} {
 		if err := admin(context.Background(), nil, nil, args); err != errUsage {

@@ -1,0 +1,232 @@
+package web
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/infoma-tech/holub/internal/address"
+	"github.com/infoma-tech/holub/internal/discovery"
+	"github.com/infoma-tech/holub/internal/store"
+)
+
+func (r *request) settings() error {
+	return r.page(tr(r.ctx, "Settings", "Налаштування"), profilePage(r.user))
+}
+
+func (r *request) saveProfile() error {
+	language := r.PostFormValue("language")
+	if language != "uk" && language != "en" {
+		language = ""
+	}
+	name := strings.Join(strings.Fields(r.PostFormValue("name")), " ")
+	if err := r.h.Store.SetProfile(r.ctx, r.user.ID, name, language); err != nil {
+		return err
+	}
+	r.ctx = withPreferences(r.ctx, r.Request, language)
+	return r.done("/settings", tr(r.ctx, "Saved", "Збережено"))
+}
+
+func (r *request) savePassword() error {
+	if !r.h.tries.allow(r.user.Address, time.Now()) {
+		return r.refuse("/settings", tr(r.ctx, "Too many attempts. Wait a few minutes.", "Забагато спроб. Зачекайте кілька хвилин."))
+	}
+	r.h.logins <- struct{}{}
+	defer func() { <-r.h.logins }()
+	_, err := r.h.Store.WebLogin(r.ctx, r.user.Address, r.PostFormValue("current"))
+	if errors.Is(err, store.ErrLogin) {
+		return r.refuse("/settings", tr(r.ctx, "The current password is wrong.", "Поточний пароль неправильний."))
+	} else if err != nil {
+		return err
+	}
+	r.h.tries.forget(r.user.Address)
+	err = r.h.Store.SetWebPassword(r.ctx, r.user.ID, r.PostFormValue("new"))
+	if errors.Is(err, store.ErrShortPassword) {
+		return r.refuse("/settings", tr(r.ctx, "The password needs at least 10 characters.", "Пароль має містити щонайменше 10 символів."))
+	} else if err != nil {
+		return err
+	}
+	// That ended every session, this one too.
+	if err := r.h.startSession(r.w, r.Request, r.user.ID); err != nil {
+		return err
+	}
+	return r.done("/settings", tr(r.ctx, "Password changed. Other browsers are signed out.", "Пароль змінено. В інших браузерах вхід скасовано."))
+}
+
+func (r *request) devices() error { return r.showDevices("", "") }
+
+func (r *request) showDevices(name, password string) error {
+	list, err := r.h.Store.Passwords(r.ctx, r.user.Address)
+	if err != nil {
+		return err
+	}
+	return r.page(tr(r.ctx, "Mail programs", "Поштові програми"), devicesPage(devicesProps{
+		User: r.user, Hostname: r.h.Config.Hostname, Ready: r.h.Config.TLS.Cert != "", Devices: list, New: name, Password: password}))
+}
+
+func (r *request) addDevice() error {
+	const here = "/settings/devices"
+	name := strings.Join(strings.Fields(r.PostFormValue("name")), " ")
+	if name == "" {
+		return r.refuse(here, tr(r.ctx, "Give the device a name.", "Назвіть пристрій."))
+	}
+	password, err := r.h.Store.AddPassword(r.ctx, r.user.Address, name)
+	if errors.Is(err, store.ErrExists) {
+		return r.refuse(here, tr(r.ctx, "There is a device with this name already.", "Пристрій із такою назвою вже є."))
+	} else if err != nil {
+		return err
+	}
+	r.at, r.still = here, true // the password is shown only once
+	return r.showDevices(name, password)
+}
+
+func (r *request) removeDevice() error {
+	err := r.h.Store.RemovePassword(r.ctx, r.user.Address, r.PostFormValue("name"))
+	return r.after(err, "/settings/devices", tr(r.ctx, "The device can no longer sign in", "Пристрій більше не має доступу"))
+}
+
+func (r *request) folders() error {
+	list, err := r.mailboxes()
+	if err != nil {
+		return err
+	}
+	list = slices.DeleteFunc(list, func(m mailbox) bool { return m.Role != "" })
+	return r.page(tr(r.ctx, "Folders", "Папки"), foldersPage(list))
+}
+
+func (r *request) addFolder() error {
+	const here = "/settings/folders"
+	err := r.account.CreateMailbox(r.ctx, strings.TrimSpace(r.PostFormValue("name")))
+	switch {
+	case errors.Is(err, store.ErrExists):
+		return r.refuse(here, tr(r.ctx, "There is a folder with this name already.", "Папка з такою назвою вже є."))
+	case errors.Is(err, store.ErrBadName):
+		return r.refuse(here, tr(r.ctx, "A folder cannot have this name.", "Така назва папки не підходить."))
+	}
+	return r.after(err, here, tr(r.ctx, "Folder created", "Папку створено"))
+}
+
+func (r *request) removeFolder() error {
+	const here = "/settings/folders"
+	err := r.account.DeleteMailbox(r.ctx, r.PostFormValue("path"))
+	if errors.Is(err, store.ErrHasChildren) {
+		return r.refuse(here, tr(r.ctx, "Delete the folders inside it first.", "Спершу видаліть папки всередині."))
+	}
+	return r.after(err, here, tr(r.ctx, "Folder deleted", "Папку видалено"))
+}
+
+func (r *request) accounts() error { return r.showAccounts("", "") }
+
+func (r *request) showAccounts(address, password string) error {
+	list, err := r.h.Store.Users(r.ctx)
+	if err != nil {
+		return err
+	}
+	return r.page(tr(r.ctx, "Accounts", "Скриньки"), accountsPage(accountsProps{Users: list, New: address, Password: password}))
+}
+
+// explain turns what is wrong with an address or a domain into words.
+func (r *request) explain(err error) (string, bool) {
+	switch {
+	case errors.Is(err, address.ErrInvalid):
+		return tr(r.ctx, "This is not a valid address or domain.", "Це не схоже на адресу або домен."), true
+	case errors.Is(err, store.ErrNoDomain):
+		return tr(r.ctx, "Add the domain first.", "Спершу додайте домен."), true
+	case errors.Is(err, store.ErrExists):
+		return tr(r.ctx, "This exists already.", "Таке вже є."), true
+	case errors.Is(err, store.ErrNoAddress):
+		return tr(r.ctx, "There is no such address.", "Такої адреси немає."), true
+	}
+	return "", false
+}
+
+func (r *request) addAccount() error {
+	addr := strings.TrimSpace(r.PostFormValue("address"))
+	if err := r.h.Store.AddAccount(r.ctx, addr); err != nil {
+		if text, ok := r.explain(err); ok {
+			return r.refuse("/admin", text)
+		}
+		return err
+	}
+	return r.resetPassword(addr)
+}
+
+func (r *request) resetAccount() error { return r.resetPassword(r.PostFormValue("address")) }
+
+func (r *request) resetPassword(addr string) error {
+	password, err := r.h.Store.ResetWebPassword(r.ctx, addr)
+	if text, ok := r.explain(err); ok {
+		return r.refuse("/admin", text)
+	} else if err != nil {
+		return err
+	}
+	r.at, r.still = "/admin", true // the password is shown only once
+	return r.showAccounts(addr, password)
+}
+
+func (r *request) addAlias() error {
+	err := r.h.Store.AddAlias(r.ctx, strings.TrimSpace(r.PostFormValue("alias")), r.PostFormValue("address"))
+	if text, ok := r.explain(err); ok {
+		return r.refuse("/admin", text)
+	}
+	return r.after(err, "/admin", tr(r.ctx, "Address added", "Адресу додано"))
+}
+
+func (r *request) removeAlias() error {
+	return r.after(r.h.Store.RemoveAlias(r.ctx, r.PostFormValue("alias")), "/admin", tr(r.ctx, "Address removed", "Адресу прибрано"))
+}
+
+func (r *request) domains() error {
+	list, err := r.h.Store.Domains(r.ctx)
+	if err != nil {
+		return err
+	}
+	p := domainsProps{Domains: list, Open: r.PathValue("domain"), Hostname: r.h.Config.Hostname}
+	if p.Open == "" && len(list) > 0 {
+		p.Open = list[0]
+	}
+	if p.Open != "" {
+		if !slices.Contains(list, p.Open) {
+			return errNotFound
+		}
+		if p.Records, err = discovery.DNSRecords(r.ctx, r.h.Config, r.h.Store, p.Open); err != nil {
+			return err
+		}
+	}
+	return r.page(tr(r.ctx, "Domains", "Домени"), domainsPage(p))
+}
+
+func (r *request) addDomain() error {
+	domain := strings.TrimSpace(r.PostFormValue("domain"))
+	err := r.h.Store.AddDomain(r.ctx, domain)
+	if text, ok := r.explain(err); ok {
+		return r.refuse("/admin/domains", text)
+	} else if err != nil {
+		return err
+	}
+	domain, err = address.ParseDomain(domain)
+	return r.after(err, "/admin/domains/"+domain, tr(r.ctx, "Domain added. Now publish its DNS records.", "Домен додано. Тепер опублікуйте його записи DNS."))
+}
+
+// queue lists the mail of all accounts that is not delivered yet.
+func (r *request) queue() error {
+	ids, err := r.h.Store.AccountIDs(r.ctx)
+	if err != nil {
+		return err
+	}
+	var all []store.Outgoing
+	for _, id := range ids {
+		account, release, err := r.h.Store.Account(r.ctx, id)
+		if err != nil {
+			return err
+		}
+		list, err := account.Outgoing(r.ctx)
+		release()
+		if err != nil {
+			return err
+		}
+		all = append(all, list...)
+	}
+	return r.page(tr(r.ctx, "Queue", "Черга"), queuePage(all))
+}

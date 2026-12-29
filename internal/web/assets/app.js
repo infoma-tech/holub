@@ -1,0 +1,230 @@
+// @ts-check
+// Every page has a URL that the server renders. In an open page, a link, the
+// result of an action and new mail all lead to the same step: ask for a URL, and
+// let Datastar change what differs. The server says in data attributes of #app
+// which page it is.
+
+const app = () => document.getElementById('app');
+
+// The server formats dates and needs to know where the user is.
+document.cookie = `holub-zone=${Intl.DateTimeFormat().resolvedOptions().timeZone}; path=/; max-age=31536000; samesite=lax`;
+
+/* ── Pages ── */
+
+let loading = false;
+let state = 0; // the newest that the server told of
+
+/** @param {string} url */
+function go(url) {
+	const { pathname, search } = new URL(url, location.href);
+	document.querySelector('.r-sidebar:popover-open')?.hidePopover();
+	app()?.dispatchEvent(new CustomEvent('go', { detail: pathname + search }));
+}
+
+/** Follows what the server says about the page that was just shown. */
+function arrived() {
+	const root = app();
+	if (!root) return;
+	const url = root.dataset.pageUrl ?? '';
+	if (url !== location.pathname + location.search) {
+		history.pushState(null, '', url);
+		if (!root.querySelector('[data-focus]')) root.querySelector('main')?.focus({ preventScroll: true });
+	}
+	document.title = root.dataset.title ?? '';
+	if (root.dataset.flash) {
+		document.dispatchEvent(new CustomEvent('ruta:toast', { detail: { tone: root.dataset.tone, message: root.dataset.flash } }));
+		delete root.dataset.flash;
+	}
+}
+
+/** Shows new mail, unless the page is busy or holds what the user typed. */
+function refresh() {
+	const root = app();
+	if (!root || loading || root.dataset.still !== undefined || state <= Number(root.dataset.state)) return;
+	// A field that is being filled in would lose its text.
+	const field = document.activeElement;
+	if (field?.closest('main') && field.matches('input:not([type=checkbox]), textarea, select')) return;
+	go(root.dataset.pageUrl ?? location.href);
+}
+
+document.addEventListener('datastar-fetch', (e) => {
+	const { type, el } = /** @type {CustomEvent} */ (e).detail;
+	if (type === 'started') loading = true;
+	if (type === 'finished') {
+		loading = false;
+		if (el?.id === 'compose') saved();
+		// What was typed is done with, unless the server refused it.
+		else if (el instanceof HTMLFormElement && app()?.dataset.tone !== 'danger') el.reset();
+		arrived();
+		refresh();
+	}
+	// The session ended, or the page is gone: a whole new page explains it.
+	if (type === 'error') {
+		if (el?.id === 'compose') failed();
+		else if (el === app()) location.assign(pending ?? location.href);
+		else location.reload();
+	}
+});
+
+/** @type {string | undefined} where the last link led */
+let pending;
+
+document.addEventListener('click', (e) => {
+	if (e.defaultPrevented || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || !(e.target instanceof Element)) return;
+	const link = e.target.closest('a');
+	if (!link || link.target || link.hasAttribute('download') || link.origin !== location.origin || link.getAttribute('href')?.startsWith('#') || !app()) return;
+	e.preventDefault();
+	pending = link.href;
+	go(link.href);
+});
+
+document.addEventListener('submit', (e) => {
+	const form = e.target;
+	if (!(form instanceof HTMLFormElement) || form.method !== 'get' || !app()) return;
+	e.preventDefault();
+	const query = new URLSearchParams(/** @type {any} */ (new FormData(form))).toString();
+	pending = `${new URL(form.action).pathname}?${query}`;
+	go(pending);
+});
+
+addEventListener('popstate', () => { pending = location.href; go(location.href); });
+
+if (app()) {
+	arrived();
+	const events = new EventSource('/events');
+	events.onmessage = (e) => { state = Number(e.data); refresh(); };
+	document.addEventListener('focusout', () => setTimeout(refresh));
+}
+
+/* ── Keys ── */
+
+document.addEventListener('keydown', (e) => {
+	if (!(e.target instanceof Element)) return;
+	const form = e.target.closest('#compose');
+	if (form instanceof HTMLFormElement && e.key === 'Enter' && !e.isComposing) {
+		if (e.ctrlKey || e.metaKey) {
+			e.preventDefault();
+			form.requestSubmit();
+		} else if (e.target.matches('input')) {
+			e.preventDefault(); // Enter in the subject must not send
+		}
+		return;
+	}
+	if (e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open]')) return;
+	if (e.target.matches('input:not([type=checkbox]), textarea, select')) return;
+	if (e.key === 'j' || e.key === 'k') {
+		const rows = [...document.querySelectorAll('.row a')];
+		const at = rows.findIndex((a) => a.hasAttribute('aria-current') || a === document.activeElement);
+		const next = rows[at < 0 ? 0 : at + (e.key === 'j' ? 1 : -1)];
+		if (next instanceof HTMLElement) {
+			next.scrollIntoView({ block: 'nearest' });
+			next.focus();
+			next.click();
+		}
+		return;
+	}
+	// The layout of the keyboard may be Ukrainian, so letters also go by place.
+	const letter = /^Key/.test(e.code) ? e.code.slice(3) : '';
+	const names = [e.key, e.shiftKey ? letter : letter.toLowerCase()].filter(Boolean);
+	const target = [...document.querySelectorAll('[data-key]')].find((el) => names.includes(/** @type {HTMLElement} */ (el).dataset.key ?? ''));
+	if (target instanceof HTMLInputElement) {
+		e.preventDefault();
+		target.focus();
+		target.select();
+	} else if (target instanceof HTMLElement) {
+		e.preventDefault();
+		target.click();
+	}
+});
+
+/* ── HTML messages ── */
+
+/** @param {HTMLIFrameElement} frame */
+function fit(frame) {
+	const page = frame.contentDocument;
+	if (!page?.body) return;
+	const measure = () => { frame.style.height = `${Math.ceil(page.documentElement.getBoundingClientRect().height)}px`; };
+	new ResizeObserver(measure).observe(page.documentElement);
+	measure();
+	const note = frame.parentElement?.querySelector('.pictures');
+	if (note instanceof HTMLElement) note.hidden = !page.documentElement.dataset.blocked;
+}
+
+document.addEventListener('load', (e) => {
+	if (e.target instanceof HTMLIFrameElement && e.target.closest('.message-html')) fit(e.target);
+}, true);
+// Those that loaded before this script.
+document.querySelectorAll('.message-html iframe').forEach((f) => {
+	if (f instanceof HTMLIFrameElement && f.contentDocument?.readyState === 'complete') fit(f);
+});
+
+document.addEventListener('click', (e) => {
+	const button = e.target instanceof Element ? e.target.closest('[data-pictures]') : null;
+	const frame = button?.closest('.message-html')?.querySelector('iframe');
+	if (frame) frame.src = `${frame.src}?pictures=1`;
+});
+
+/* ── Composer: saves the draft a moment after every change, one save at a time ── */
+
+let timer = 0;
+let saving = false;
+let changed = false;
+
+function save() {
+	const form = document.getElementById('compose');
+	if (!form || saving || !changed) return;
+	changed = false;
+	saving = true;
+	form.dispatchEvent(new CustomEvent('save'));
+	// The answer replaces the list of files, so a choice made until then would
+	// be lost.
+	document.getElementById('draft-files')?.setAttribute('inert', '');
+}
+
+function saved() {
+	settle();
+	if (changed) later();
+}
+
+function failed() {
+	const message = document.getElementById('compose')?.dataset.failed;
+	document.dispatchEvent(new CustomEvent('ruta:toast', { detail: { tone: 'danger', message } }));
+	settle();
+	changed = true;
+	clearTimeout(timer);
+	timer = window.setTimeout(save, 10000);
+}
+
+function settle() {
+	saving = false;
+	document.getElementById('draft-files')?.removeAttribute('inert');
+	document.querySelector('#compose .compose-actions [type=submit]')?.removeAttribute('aria-busy');
+}
+
+function later() {
+	clearTimeout(timer);
+	timer = window.setTimeout(save, 1000);
+}
+
+for (const type of ['input', 'change']) {
+	document.addEventListener(type, (e) => {
+		if (!(e.target instanceof Element) || !e.target.closest('#compose')) return;
+		changed = true;
+		later();
+	});
+}
+
+document.addEventListener('submit', (e) => {
+	if (!(e.target instanceof Element) || !e.target.matches('#compose, #discard')) return;
+	clearTimeout(timer);
+	changed = false;
+	e.target.querySelector('.compose-actions [type=submit]')?.setAttribute('aria-busy', 'true');
+}, true);
+
+document.addEventListener('click', (e) => {
+	const button = e.target instanceof Element ? e.target.closest('[data-remove-file]') : null;
+	if (!button) return;
+	button.closest('li')?.remove();
+	changed = true;
+	later();
+});

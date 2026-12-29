@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"time"
@@ -15,17 +14,17 @@ import (
 	"golang.org/x/net/netutil"
 
 	"github.com/infoma-tech/holub/internal/config"
-	"github.com/infoma-tech/holub/internal/discovery"
 	"github.com/infoma-tech/holub/internal/imap"
 	"github.com/infoma-tech/holub/internal/outbound"
 	"github.com/infoma-tech/holub/internal/smtp"
 	"github.com/infoma-tech/holub/internal/store"
+	"github.com/infoma-tech/holub/internal/web"
 )
 
 const (
-	maxConnections = 500 // for each port except IMAP
-	// maxIMAP is higher, because mail programs keep several connections open.
-	maxIMAP = 5000
+	maxConnections = 500 // for each SMTP port
+	// maxClients is higher, because mail programs keep several connections open.
+	maxClients = 5000
 	// drainTime is how long connections may finish after a stop signal. It is
 	// below the 30 seconds that Kubernetes allows.
 	drainTime = 20 * time.Second
@@ -55,13 +54,10 @@ func serve(ctx context.Context, c config.Config, st *store.Store) error {
 	resolver := new(smtp.DNS)
 	queue := outbound.NewQueue(st, log, outbound.NewSender(c.Hostname, st, resolver, log))
 	inbound := &smtp.Inbound{Hostname: c.Hostname, Store: st, Resolver: resolver, Log: log, TempDir: temp}
-	web := &http.Server{
-		Handler:           (&discovery.Handler{Hostname: c.Hostname, Store: st, Log: log}).ServeMux(),
-		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       time.Minute,
-		WriteTimeout:      time.Minute,
-	}
-	services := []service{{name: "http", addr: c.HTTP.Listen, limit: maxConnections, serve: web.Serve, stop: web.Shutdown}}
+	submission := &smtp.Submission{Hostname: c.Hostname, Store: st, Log: log, TempDir: temp, Queued: queue.Wake}
+	pages := (&web.Handler{Config: c, Store: st, Log: log, Submission: submission}).Server()
+	// Every open page keeps a connection, like a mail program.
+	services := []service{{name: "http", addr: c.HTTP.Listen, limit: maxClients, serve: pages.Serve, stop: pages.Shutdown}}
 
 	if c.TLS.Cert != "" {
 		cert, err := loadCertificate(c.TLS.Cert, c.TLS.Key, log)
@@ -69,13 +65,13 @@ func serve(ctx context.Context, c config.Config, st *store.Store) error {
 			return fmt.Errorf("tls: %w", err)
 		}
 		inbound.TLS = cert.config()
-		submission := &smtp.Submission{Hostname: c.Hostname, Store: st, Log: log, TLS: cert.config(), TempDir: temp, Queued: queue.Wake}
+		submission.TLS = cert.config()
 		implicit, startTLS := submission.Server(), submission.Server()
 		mail := (&imap.Server{Store: st, Log: log}).New()
 		services = append(services,
 			service{"submission", c.Submission.Listen, cert.config(), maxConnections, implicit.Serve, implicit.Shutdown},
 			service{"submission with STARTTLS", c.Submission.StartTLS, nil, maxConnections, startTLS.Serve, startTLS.Shutdown},
-			service{"imap", c.IMAP.Listen, cert.config(), maxIMAP, mail.Serve, func(context.Context) error { return mail.Close() }})
+			service{"imap", c.IMAP.Listen, cert.config(), maxClients, mail.Serve, func(context.Context) error { return mail.Close() }})
 	} else {
 		log.Warn("no TLS certificate: mail will arrive unencrypted, and mail programs cannot log in")
 	}
