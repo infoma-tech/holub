@@ -2,7 +2,7 @@
 
 Status: draft, 2026-12-29.
 
-The MVP is reached when one domain runs on holub day to day: mail arrives and leaves directly, phones and desktop clients work over IMAP, and the web interface is pleasant enough that nobody needs another client at a desk.
+The MVP is reached when one domain runs on interceptor day to day: mail arrives and leaves directly, phones and desktop clients work over IMAP, and the web interface is pleasant enough that nobody needs another client at a desk.
 
 ## Milestones
 
@@ -18,7 +18,7 @@ The MVP is reached when one domain runs on holub day to day: mail arrives and le
 
 - `store` with accounts, mailboxes, messages, change log, search.
 - `smtp` inbound on port 25 with SPF, DKIM, DMARC.
-- `holub admin` (domain, account, alias, DKIM key) and `holub dns`.
+- `interceptor admin` (domain, account, alias, DKIM key) and `interceptor dns`.
 
 **Done when:** mail from Gmail arrives with correct authentication results, and forged mail is refused or goes to Junk.
 
@@ -42,11 +42,10 @@ The MVP is reached when one domain runs on holub day to day: mail arrives and le
 ### M4. JMAP and deployment
 
 - JMAP Core, Mail, Submission over `store`.
-- Helm chart, certificate reload, `holub backup`, `holub import`.
+- Helm chart, certificate reload, `interceptor import`.
 
-**Done when:** a fresh cluster goes from `helm install` to working mail by following the README, a backup restores on a new volume, and an existing mailbox moves over with `holub import`.
+**Done when:** a fresh cluster goes from `helm install` to working mail by following the README, a database backup restores into a new cluster, and an existing mailbox moves over with `interceptor import`.
 
 ## Open questions
 
-- Name: `holub` is a working name.
 - Public repository from the start (like ruta) or after M3.
