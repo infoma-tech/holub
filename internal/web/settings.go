@@ -104,12 +104,7 @@ func (r *request) folders() error {
 	if err != nil {
 		return err
 	}
-	list = slices.DeleteFunc(list, func(m mailbox) bool { return m.Role != "" })
 	return r.page(tr(r.ctx, "Folders", "Папки"), foldersPage(list))
-}
-
-func (r *request) addFolder() error {
-	return r.createFolder(strings.TrimSpace(r.PostFormValue("name")), "/settings/folders", func(store.Mailbox) string { return "/settings/folders" })
 }
 
 // newFolder creates a folder from any page and opens it.
@@ -118,10 +113,7 @@ func (r *request) newFolder() error {
 	if in := r.PostFormValue("in"); in != "" {
 		path = in + "/" + path
 	}
-	return r.createFolder(path, "/", func(m store.Mailbox) string { return fmt.Sprintf("/mail/%d", m.ID) })
-}
-
-func (r *request) createFolder(path, here string, next func(store.Mailbox) string) error {
+	const here = "/"
 	err := r.account.CreateMailbox(r.ctx, path)
 	switch {
 	case errors.Is(err, store.ErrExists):
@@ -133,7 +125,52 @@ func (r *request) createFolder(path, here string, next func(store.Mailbox) strin
 		return err
 	}
 	m, err := r.account.Mailbox(r.ctx, path)
-	return r.after(err, next(m), tr(r.ctx, "Folder created", "Папку створено"))
+	return r.after(err, fmt.Sprintf("/mail/%d", m.ID), tr(r.ctx, "Folder created", "Папку створено"))
+}
+
+// moveFolder puts a folder, with those in it, into another one, and may give it
+// a new name.
+func (r *request) moveFolder() error {
+	here := "/settings/folders"
+	if back := r.PostFormValue("back"); strings.HasPrefix(back, "/mail/") {
+		here = back
+	}
+	list, err := r.mailboxes()
+	if err != nil {
+		return err
+	}
+	find := func(path string) (mailbox, bool) {
+		i := slices.IndexFunc(list, func(m mailbox) bool { return m.Path == path })
+		if i < 0 {
+			return mailbox{}, false
+		}
+		return list[i], true
+	}
+	m, ok := find(r.PostFormValue("path"))
+	if !ok || m.Role != "" {
+		return errNotFound
+	}
+	_, to := cutLast(m.Path)
+	if name := strings.TrimSpace(r.PostFormValue("name")); name != "" {
+		to = name
+	}
+	if in := r.PostFormValue("in"); in != "" {
+		if around, ok := find(in); !ok || !around.holds() {
+			return errNotFound
+		}
+		to = in + "/" + to
+	}
+	if to == m.Path {
+		return r.done(here, "")
+	}
+	err = r.account.RenameMailbox(r.ctx, m.Path, to)
+	switch {
+	case errors.Is(err, store.ErrExists):
+		return r.refuse(here, tr(r.ctx, "There is a folder with this name already.", "Папка з такою назвою вже є."))
+	case errors.Is(err, store.ErrBadName):
+		return r.refuse(here, tr(r.ctx, "The folder cannot have this name or be inside itself.", "Така назва не підходить, або папка опинилася б у самій собі."))
+	}
+	return r.after(err, here, tr(r.ctx, "Folder changed", "Папку змінено"))
 }
 
 func (r *request) removeFolder() error {

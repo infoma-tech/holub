@@ -1,7 +1,6 @@
 package web
 
 import (
-	"context"
 	"fmt"
 	"strconv"
 	"strings"
@@ -40,20 +39,6 @@ func (p pageProps) searchIn() string {
 		return "/mail/" + p.Mailboxes[0].id()
 	}
 	return "/"
-}
-
-func (p pageProps) nav(ctx context.Context) []ruta.NavSection {
-	var main []ruta.NavItem
-	for _, m := range p.Mailboxes {
-		item := ruta.NavItem{Label: m.title(ctx), Href: "/mail/" + m.id(), Icon: m.icon(), Active: m.id() == p.Active && p.Search == ""}
-		if m.Count > 0 && m.Role != store.Trash {
-			item.Badge = strconv.Itoa(int(m.Count))
-		}
-		if m.Role != "" {
-			main = append(main, item)
-		}
-	}
-	return []ruta.NavSection{{Items: main}}
 }
 
 func (p pageProps) log() any {
@@ -100,8 +85,7 @@ templ document(title string, body templ.Component) {
 templ page(p pageProps, content templ.Component) {
 	@ruta.AppShell(ruta.AppShellProps{
 		Brand:       brand(),
-		Nav:         p.nav(ctx),
-		SidebarFoot: sidebarFoot(p),
+		SidebarFoot: sidebar(p),
 		Search:      search(p),
 		Topbar:      topbar(p),
 		Attrs: templ.Attributes{
@@ -149,6 +133,12 @@ templ topbar(p pageProps) {
 	@keys()
 	// Not in the sidebar: on phones that closes when a dialog opens.
 	@newFolder(p)
+	// app.js sends it when a folder is dropped somewhere.
+	<form id="move-folder" { post("/folders/move")... } hidden>
+		<input type="hidden" name="path"/>
+		<input type="hidden" name="in"/>
+		<input type="hidden" name="back"/>
+	</form>
 }
 
 templ userMenu(p pageProps) {

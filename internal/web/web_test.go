@@ -477,7 +477,24 @@ func TestFolders(t *testing.T) {
 	_, page = f.post("/folders", url.Values{"name": {"Bills"}, "in": {"Work"}})
 	contains(t, page, `data-tone="danger"`)
 	_, page = f.post("/folders", url.Values{"name": {"News"}, "in": {"INBOX"}})
-	contains(t, page, "<span>Inbox / News</span>")
+	contains(t, page, "<span>News</span>", `>Inbox/News</option>`, `href="/mail/1"`)
+
+	account := f.account("ann@example.org")
+	f.post("/folders/move", url.Values{"path": {"Work"}, "in": {"INBOX/News"}, "back": {"/mail/1"}})
+	if _, err := account.Mailbox(t.Context(), "INBOX/News/Work/Bills"); err != nil {
+		t.Error(err)
+	}
+	f.post("/folders/move", url.Values{"path": {"INBOX/News/Work"}, "name": {"Job"}, "in": {""}})
+	if _, err := account.Mailbox(t.Context(), "Job/Bills"); err != nil {
+		t.Error(err)
+	}
+	_, page = f.post("/folders/move", url.Values{"path": {"Job"}, "in": {"Job/Bills"}})
+	contains(t, page, `data-tone="danger"`)
+	for _, form := range []url.Values{{"path": {"INBOX"}, "in": {"Job"}}, {"path": {"Job"}, "in": {"Trash"}}, {"path": {"None"}}} {
+		if r, _ := f.post("/folders/move", form); r.StatusCode != http.StatusNotFound {
+			t.Errorf("%v: %s", form, r.Status)
+		}
+	}
 }
 
 func TestWholeMailbox(t *testing.T) {

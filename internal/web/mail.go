@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -29,6 +30,7 @@ const (
 type mailbox struct {
 	store.Mailbox
 	Count uint32 // unread, or all for drafts
+	Shown string // the path, if it starts with a mailbox that has a role
 }
 
 func (m mailbox) id() string { return strconv.FormatInt(m.ID, 10) }
@@ -51,7 +53,28 @@ func (m mailbox) title(ctx context.Context) string {
 	case store.Trash:
 		return tr(ctx, "Trash", "Кошик")
 	}
-	return m.Path
+	return cmp.Or(m.Shown, m.Path)
+}
+
+// named gives the mailboxes inside those with a role a path in the language of
+// the user.
+func named(ctx context.Context, list []store.Mailbox) []mailbox {
+	top := map[string]mailbox{}
+	var out []mailbox
+	for _, m := range list {
+		if m.Role != "" {
+			top[m.Path] = mailbox{Mailbox: m}
+		}
+	}
+	for _, m := range list {
+		entry := mailbox{Mailbox: m}
+		first, rest, inside := strings.Cut(m.Path, "/")
+		if around, ok := top[first]; ok && inside {
+			entry.Shown = around.title(ctx) + "/" + rest
+		}
+		out = append(out, entry)
+	}
+	return out
 }
 
 func (m mailbox) icon() ruta.IconName {
@@ -79,12 +102,13 @@ func (r *request) mailboxes() ([]mailbox, error) {
 		return nil, err
 	}
 	var out []mailbox
-	for _, m := range list {
+	for _, entry := range named(r.ctx, list) {
+		m := entry.Mailbox
 		status, err := r.account.MailboxStatus(r.ctx, m.ID)
 		if err != nil {
 			return nil, err
 		}
-		entry := mailbox{Mailbox: m, Count: status.Unseen}
+		entry.Count = status.Unseen
 		if m.Role == store.Drafts {
 			entry.Count = status.Messages
 		}
@@ -106,9 +130,9 @@ func (r *request) mailbox() (mailbox, error) {
 	if err != nil {
 		return mailbox{}, err
 	}
-	for _, m := range list {
-		if strconv.FormatInt(m.ID, 10) == r.PathValue("mailbox") {
-			return mailbox{Mailbox: m}, nil
+	for _, m := range named(r.ctx, list) {
+		if m.id() == r.PathValue("mailbox") {
+			return m, nil
 		}
 	}
 	return mailbox{}, errNotFound

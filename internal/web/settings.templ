@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -151,31 +152,36 @@ templ devicesPage(p devicesProps) {
 }
 
 templ foldersPage(list []mailbox) {
+	{{ own := slices.DeleteFunc(slices.Clone(list), func(m mailbox) bool { return m.Role != "" }) }}
 	@settingsPage("folders") {
-		@ruta.Card(ruta.CardProps{Title: tr(ctx, "Folders", "Папки")}) {
-			if len(list) > 0 {
+		@ruta.Card(ruta.CardProps{Title: tr(ctx, "Folders", "Папки"), Actions: openButton(tr(ctx, "New folder", "Нова папка"), "new-folder")}) {
+			if len(own) == 0 {
+				<p class="muted">{ tr(ctx, "You have no folders of your own yet.", "Власних папок ще немає.") }</p>
+			}
+			if len(own) > 0 {
 				<ul class="plain">
-					for _, m := range list {
+					for _, m := range own {
 						<li>
-							<span>{ m.Path }</span>
-							<form { post("/settings/folders/remove")... }>
-								<input type="hidden" name="path" value={ m.Path }/>
-								@ruta.ConfirmButton(ruta.ConfirmButtonProps{ButtonProps: ruta.ButtonProps{Variant: ruta.Ghost, Size: ruta.Small, Type: ruta.ButtonSubmit},
-									Question: tr(ctx, "Delete the folder and all mail in it: ", "Видалити папку з усіма листами: ") + m.Path + "?", ConfirmLabel: tr(ctx, "Delete", "Видалити")}) {
-									{ tr(ctx, "Delete", "Видалити") }
+							<span>{ m.title(ctx) }</span>
+							<div class="folder-tools">
+								@ruta.Button(ruta.ButtonProps{Variant: ruta.Ghost, Size: ruta.Small, Attrs: ruta.OpenDialog("folder-" + m.id())}) {
+									{ tr(ctx, "Change", "Змінити") }
 								}
-							</form>
+								<form { post("/settings/folders/remove")... }>
+									<input type="hidden" name="path" value={ m.Path }/>
+									@ruta.ConfirmButton(ruta.ConfirmButtonProps{ButtonProps: ruta.ButtonProps{Variant: ruta.Ghost, Size: ruta.Small, Type: ruta.ButtonSubmit},
+										Question: tr(ctx, "Delete the folder and all mail in it: ", "Видалити папку з усіма листами: ") + m.title(ctx) + "?", ConfirmLabel: tr(ctx, "Delete", "Видалити")}) {
+										{ tr(ctx, "Delete", "Видалити") }
+									}
+								</form>
+							</div>
 						</li>
 					}
 				</ul>
 			}
-			<form { post("/settings/folders")... }>
-				@ruta.FormGrid() {
-					@ruta.Input(ruta.InputProps{FieldProps: ruta.FieldProps{Name: "name", Label: tr(ctx, "New folder", "Нова папка"), Required: true,
-						Hint: tr(ctx, "A slash makes a folder inside another: Work/Invoices.", "Скісна риска створює папку в папці: Робота/Рахунки.")}})
-					@save(tr(ctx, "Create folder", "Створити папку"))
-				}
-			</form>
+		}
+		for _, m := range own {
+			@changeFolder(m, list)
 		}
 	}
 }

@@ -56,7 +56,7 @@ func (p mailProps) heading(ctx context.Context) string {
 }
 
 templ threadList(p mailProps) {
-	<form { post(p.list())... }>
+	<form id="threads" { post(p.list())... } data-mailbox={ p.Mailbox.id() } data-search?={ p.Search != "" } data-total={ strconv.Itoa(int(p.Status.Messages)) } data-many={ tr(ctx, "Selected: ", "Вибрано: ") }>
 		// The order in the bar is that of the rows: first what selects, then the name.
 		@ruta.PaneHead(ruta.PaneHeadProps{}) {
 			if len(p.Rows) > 0 {

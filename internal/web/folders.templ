@@ -2,80 +2,101 @@ package web
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/infoma-tech/ruta"
+
+	"github.com/infoma-tech/holub/internal/store"
 )
 
-// folder is a mailbox of the user's own, with the ones in it.
+// folder is a mailbox with the ones in it.
 type folder struct {
 	mailbox
 	Name   string
 	Inside []folder
 }
 
+// folders keeps the order of the list: those with a role come first.
 func folders(ctx context.Context, list []mailbox) []folder {
-	byPath := map[string]mailbox{}
-	inside := map[string][]mailbox{} // by the path of the folder around them
+	inside := map[string][]mailbox{} // by the path of the mailbox around them
 	for _, m := range list {
-		byPath[m.Path] = m
-	}
-	for _, m := range list {
-		if m.Role != "" {
-			continue
-		}
-		var around string
-		if i := strings.LastIndexByte(m.Path, '/'); i >= 0 && byPath[m.Path[:i]].Role == "" {
-			around = m.Path[:i]
-		}
+		around, _ := cutLast(m.Path)
 		inside[around] = append(inside[around], m)
 	}
 	var build func(path string) []folder
 	build = func(path string) (out []folder) {
 		for _, m := range inside[path] {
-			f := folder{mailbox: m, Name: m.Path, Inside: build(m.Path)}
-			if i := strings.LastIndexByte(m.Path, '/'); i >= 0 {
-				f.Name = m.Path[i+1:]
-				if path == "" { // in the inbox or another mailbox with a role
-					f.Name = byPath[m.Path[:i]].title(ctx) + " / " + f.Name
-				}
+			name := m.title(ctx)
+			if m.Role == "" {
+				_, name = cutLast(m.Path)
 			}
-			out = append(out, f)
+			out = append(out, folder{mailbox: m, Name: name, Inside: build(m.Path)})
 		}
 		return out
 	}
 	return build("")
 }
 
-// own returns the folders that others can be in, for a choice.
-func own(ctx context.Context, list []mailbox) []ruta.Option {
+// cutLast splits a path into the mailbox around it, if any, and the last name.
+func cutLast(path string) (around, name string) {
+	i := strings.LastIndexByte(path, '/')
+	return path[:max(i, 0)], path[i+1:]
+}
+
+// holds tells whether users may make folders in a mailbox. In the others with a
+// role they would only surprise: mail there comes and goes on its own.
+func (m mailbox) holds() bool { return m.Role == "" || m.Role == store.Inbox || m.Role == store.Archive }
+
+func holders(ctx context.Context, list []mailbox) []ruta.Option {
 	out := []ruta.Option{{Value: "", Label: tr(ctx, "None, at the top", "Ніякої, на верхньому рівні")}}
 	for _, m := range list {
-		if m.Role == "" {
-			out = append(out, ruta.Option{Value: m.Path, Label: m.Path})
+		if m.holds() {
+			out = append(out, ruta.Option{Value: m.Path, Label: m.title(ctx)})
 		}
 	}
 	return out
 }
 
-// here is the path of the user's own folder that is open.
+// here is the path of the open mailbox, if a folder can be made in it.
 func (p pageProps) here() string {
 	for _, m := range p.Mailboxes {
-		if m.id() == p.Active && m.Role == "" {
+		if m.id() == p.Active && m.holds() && m.Role != store.Inbox {
 			return m.Path
 		}
 	}
 	return ""
 }
 
-templ sidebarFoot(p pageProps) {
-	<nav class="r-nav folders" aria-label={ tr(ctx, "Folders", "Папки") }>
-		<div class="folders-head">
-			<p class="r-nav-title">{ tr(ctx, "Folders", "Папки") }</p>
-			@ruta.IconButton(ruta.IconButtonProps{Icon: ruta.IconPlus, Size: ruta.Small, Label: tr(ctx, "New folder", "Нова папка"), Attrs: ruta.OpenDialog("new-folder")})
-		</div>
+func (f folder) badge() string {
+	if f.Count == 0 || f.Role == store.Trash {
+		return ""
+	}
+	return strconv.Itoa(int(f.Count))
+}
+
+// drag tells app.js what can be dropped on a mailbox and whether it can be
+// dragged itself.
+func (f folder) drag() templ.Attributes {
+	return templ.Attributes{
+		"data-mailbox": f.id(),
+		"data-path":    f.Path,
+		"data-mail":    f.Role != store.Drafts && f.Role != store.Sent,
+		"data-holds":   f.holds(),
+		"data-folder":  f.Role == "",
+		"draggable":    strconv.FormatBool(f.Role == ""),
+	}
+}
+
+templ sidebar(p pageProps) {
+	<nav class="r-nav folders" aria-label={ tr(ctx, "Mailboxes", "Поштові папки") }>
 		@folderTree(p, folders(ctx, p.Mailboxes))
+		<div class="to-top" data-holds data-path="">{ tr(ctx, "Drop here for the top level", "Відпустіть тут, щоб винести на верхній рівень") }</div>
+		<button type="button" class="r-nav-item" { ruta.OpenDialog("new-folder")... }>
+			@ruta.Icon(ruta.IconPlus)
+			<span>{ tr(ctx, "New folder", "Нова папка") }</span>
+		</button>
 	</nav>
 	<div class="user-menu">
 		@userMenu(p)
@@ -90,14 +111,15 @@ templ folderTree(p pageProps, list []folder) {
 					<a
 						class="r-nav-item"
 						href={ templ.SafeURL("/mail/" + f.id()) }
+						{ f.drag()... }
 						if f.id() == p.Active && p.Search == "" {
 							aria-current="page"
 						}
 					>
 						@ruta.Icon(f.icon())
 						<span>{ f.Name }</span>
-						if f.Count > 0 {
-							<span class="r-count">{ strconv.Itoa(int(f.Count)) }</span>
+						if f.badge() != "" {
+							<span class="r-count">{ f.badge() }</span>
 						}
 					</a>
 					@folderTree(p, f.Inside)
@@ -112,12 +134,30 @@ templ newFolder(p pageProps) {
 		<form { post("/folders")... }>
 			@ruta.FormGrid() {
 				@ruta.Input(ruta.InputProps{FieldProps: ruta.FieldProps{Name: "name", ID: "folder-name", Label: tr(ctx, "Name", "Назва"), Required: true}})
-				if len(own(ctx, p.Mailboxes)) > 1 {
-					@ruta.Select(ruta.SelectProps{FieldProps: ruta.FieldProps{Name: "in", ID: "folder-in", Label: tr(ctx, "Inside the folder", "Усередині папки")},
-						Options: own(ctx, p.Mailboxes), Value: p.here()})
-				}
+				@ruta.Select(ruta.SelectProps{FieldProps: ruta.FieldProps{Name: "in", ID: "folder-in", Label: tr(ctx, "Inside the folder", "Усередині папки")},
+					Options: holders(ctx, p.Mailboxes), Value: p.here()})
 				@save(tr(ctx, "Create folder", "Створити папку"))
 			}
 		</form>
 	}
+}
+
+templ changeFolder(m mailbox, list []mailbox) {
+	{{ around, name := cutLast(m.Path) }}
+	@ruta.Dialog(ruta.DialogProps{ID: "folder-" + m.id(), Title: tr(ctx, "Folder", "Папка") + " " + name, Size: ruta.Small, Dismiss: ruta.DismissRequest}) {
+		<form { post("/folders/move")... }>
+			<input type="hidden" name="path" value={ m.Path }/>
+			@ruta.FormGrid() {
+				@ruta.Input(ruta.InputProps{FieldProps: ruta.FieldProps{Name: "name", ID: "name-" + m.id(), Label: tr(ctx, "Name", "Назва"), Required: true}, Value: name})
+				@ruta.Select(ruta.SelectProps{FieldProps: ruta.FieldProps{Name: "in", ID: "in-" + m.id(), Label: tr(ctx, "Inside the folder", "Усередині папки")},
+					Options: holders(ctx, outside(m, list)), Value: around})
+				@save(tr(ctx, "Save", "Зберегти"))
+			}
+		</form>
+	}
+}
+
+// outside leaves out a folder and those in it.
+func outside(m mailbox, list []mailbox) []mailbox {
+	return slices.DeleteFunc(slices.Clone(list), func(other mailbox) bool { return other.ID == m.ID || strings.HasPrefix(other.Path, m.Path+"/") })
 }
