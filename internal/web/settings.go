@@ -54,15 +54,15 @@ func (r *request) savePassword() error {
 	return r.done("/settings", tr(r.ctx, "Password changed. Other browsers are signed out.", "Пароль змінено. В інших браузерах вхід скасовано."))
 }
 
-func (r *request) devices() error { return r.showDevices("", "") }
+func (r *request) devices() error { return r.showDevices(devicesProps{}) }
 
-func (r *request) showDevices(name, password string) error {
+func (r *request) showDevices(p devicesProps) error {
 	list, err := r.h.Store.Passwords(r.ctx, r.user.Address)
 	if err != nil {
 		return err
 	}
-	return r.page(tr(r.ctx, "Mail programs", "Поштові програми"), devicesPage(devicesProps{
-		User: r.user, Hostname: r.h.Config.Hostname, Ready: r.h.Config.TLS.Cert != "", Devices: list, New: name, Password: password}))
+	p.User, p.Hostname, p.Ready, p.Devices = r.user, r.h.Config.Hostname, r.h.Config.TLS.Cert != "", list
+	return r.page(tr(r.ctx, "Mail programs", "Поштові програми"), devicesPage(p))
 }
 
 func (r *request) addDevice() error {
@@ -77,8 +77,20 @@ func (r *request) addDevice() error {
 	} else if err != nil {
 		return err
 	}
+	account := discovery.Account{Address: r.user.Address, Name: r.user.Name, Password: password}
+	p := devicesProps{New: name, Password: password}
+	if p.Apple, err = qrCode("https://" + r.Host + "/setup/" + r.h.setups.add(account, time.Now())); err != nil {
+		return err
+	}
+	text, err := discovery.ThunderbirdAccount(r.h.Config.Hostname, account)
+	if err != nil {
+		return err
+	}
+	if p.Android, err = qrCode(text); err != nil {
+		return err
+	}
 	r.at, r.still = here, true // the password is shown only once
-	return r.showDevices(name, password)
+	return r.showDevices(p)
 }
 
 func (r *request) removeDevice() error {

@@ -43,6 +43,13 @@ td.code:first-child { min-width: 17rem; }
 .more-recipients summary { width: fit-content; color: var(--r-fg-muted); cursor: pointer; }
 .draft-line, .compose-actions { display: flex; align-items: center; gap: var(--r-space-3); }
 
+.phone-codes { display: flex; flex-wrap: wrap; gap: var(--r-space-6); margin-bottom: var(--r-space-6); }
+.phone-code { flex: 1 1 14rem; max-width: 20rem; margin: 0; }
+/* Cameras need dark on light, in the dark theme too. */
+.phone-code svg { display: block; width: 100%; max-width: 14rem; border-radius: var(--r-radius-md); background: #fff; fill: #000; }
+.phone-code figcaption { display: grid; gap: var(--r-space-1); margin-top: var(--r-space-3); }
+.phone-code figcaption span { color: var(--r-fg-muted); font-size: var(--r-text-sm); }
+
 .log-time { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .log-details { color: var(--r-fg-muted); overflow-wrap: anywhere; }
 

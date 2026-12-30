@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/infoma-tech/holub/internal/config"
+	"github.com/infoma-tech/holub/internal/discovery"
 	"github.com/infoma-tech/holub/internal/journal"
 	"github.com/infoma-tech/holub/internal/message"
 	"github.com/infoma-tech/holub/internal/smtp"
@@ -414,6 +415,7 @@ func TestSettings(t *testing.T) {
 	if _, err := f.store.Login(t.Context(), "ann@example.org", found[1]); err != nil {
 		t.Errorf("app password: %v", err)
 	}
+	contains(t, page, `aria-label="QR-код: iPhone, iPad"`, `aria-label="QR-код: Android"`)
 	f.post("/settings/devices/remove", url.Values{"name": {"phone"}})
 	if _, err := f.store.Login(t.Context(), "ann@example.org", found[1]); err == nil {
 		t.Error("the app password still works")
@@ -478,5 +480,28 @@ func TestEvents(t *testing.T) {
 	defer func() { _ = r2.Body.Close() }()
 	if text := read(r2); !strings.HasPrefix(text, "data: ") || strings.Contains(text, "log") {
 		t.Errorf("a user gets %q", text)
+	}
+}
+
+func TestSetupLink(t *testing.T) {
+	h := &Handler{Config: config.Config{Hostname: "mx.example.org"}, Log: slog.New(slog.DiscardHandler)}
+	account := discovery.Account{Address: "ann@example.org", Name: "Ann", Password: "app-password"}
+	fetch := func(token string) (int, string) {
+		r, w := httptest.NewRequest("GET", "/setup/"+token, nil), httptest.NewRecorder()
+		r.SetPathValue("token", token)
+		h.setup(w, r)
+		return w.Code, w.Body.String()
+	}
+	fresh := h.setups.add(account, time.Now())
+	for range 2 {
+		if code, body := fetch(fresh); code != http.StatusOK || !strings.Contains(body, "<string>app-password</string>") {
+			t.Errorf("fresh link: %d %s", code, body)
+		}
+	}
+	old := h.setups.add(account, time.Now().Add(-setupTime))
+	for _, token := range []string{old, "guess"} {
+		if code, body := fetch(token); code != http.StatusNotFound || strings.Contains(body, "app-password") {
+			t.Errorf("%s: %d %s", token, code, body)
+		}
 	}
 }

@@ -58,6 +58,7 @@ type Handler struct {
 
 	logins chan struct{}
 	tries  tries
+	setups setups
 	// stop ends the event streams, which would otherwise hold up a shutdown.
 	stop <-chan struct{}
 }
@@ -86,6 +87,7 @@ func (h *Handler) routes() http.Handler {
 	mux.HandleFunc("GET /assets/{file}", serveAsset)
 	mux.HandleFunc("GET /login", h.loginPage)
 	mux.HandleFunc("POST /login", h.login)
+	mux.HandleFunc("GET /setup/{token}", h.setup)
 
 	user := func(pattern string, serve func(*request) error) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) { h.withUser(w, r, serve) })

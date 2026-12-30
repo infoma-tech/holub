@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"encoding/xml"
 	"fmt"
 	"log/slog"
@@ -83,7 +84,8 @@ func (h *Handler) policy(w http.ResponseWriter, r *http.Request) {
 }
 
 type settings struct {
-	Domain, Hostname, Address, ID string
+	Domain, Hostname, Address, Name, Password string
+	ID, AccountID                             string
 }
 
 func render(w http.ResponseWriter, t *template.Template, s settings) {
@@ -132,7 +134,7 @@ func (h *Handler) autoconfig(w http.ResponseWriter, r *http.Request) {
 	render(w, autoconfigXML, settings{Domain: domain, Hostname: h.Hostname})
 }
 
-// The profile has no password, so the device asks for it.
+// Without a password in the profile, the device asks for it.
 var profileXML = parse(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -148,16 +150,22 @@ var profileXML = parse(`<?xml version="1.0" encoding="UTF-8"?>
       <key>PayloadType</key><string>com.apple.mail.managed</string>
       <key>PayloadVersion</key><integer>1</integer>
       <key>PayloadIdentifier</key><string>holub.{{x .ID}}.mail</string>
-      <key>PayloadUUID</key><string>{{x .ID}}</string>
+      <key>PayloadUUID</key><string>{{x .AccountID}}</string>
       <key>PayloadDisplayName</key><string>{{x .Address}}</string>
       <key>EmailAccountType</key><string>EmailTypeIMAP</string>
       <key>EmailAccountDescription</key><string>{{x .Address}}</string>
+      {{- if .Name}}
+      <key>EmailAccountName</key><string>{{x .Name}}</string>
+      {{- end}}
       <key>EmailAddress</key><string>{{x .Address}}</string>
       <key>IncomingMailServerAuthentication</key><string>EmailAuthPassword</string>
       <key>IncomingMailServerHostName</key><string>{{x .Hostname}}</string>
       <key>IncomingMailServerPortNumber</key><integer>993</integer>
       <key>IncomingMailServerUseSSL</key><true/>
       <key>IncomingMailServerUsername</key><string>{{x .Address}}</string>
+      {{- if .Password}}
+      <key>IncomingPassword</key><string>{{x .Password}}</string>
+      {{- end}}
       <key>OutgoingMailServerAuthentication</key><string>EmailAuthPassword</string>
       <key>OutgoingMailServerHostName</key><string>{{x .Hostname}}</string>
       <key>OutgoingMailServerPortNumber</key><integer>465</integer>
@@ -181,10 +189,39 @@ func (h *Handler) profile(w http.ResponseWriter, r *http.Request) {
 	if _, ok := h.domain(w, r, a.Domain); !ok {
 		return
 	}
+	WriteProfile(w, h.Hostname, Account{Address: a.String()})
+}
+
+// Account is what a mail program needs to know besides the server. The name and
+// the password may be empty.
+type Account struct {
+	Address, Name, Password string
+}
+
+// WriteProfile answers with the settings for the mail program of Apple.
+func WriteProfile(w http.ResponseWriter, hostname string, a Account) {
 	// The same address gives the same id, so a new profile replaces the old one.
-	sum := sha256.Sum256([]byte(a.String()))
-	id := fmt.Sprintf("%X-%X-%X-%X-%X", sum[:4], sum[4:6], sum[6:8], sum[8:10], sum[10:16])
+	uuid := func(text string) string {
+		sum := sha256.Sum256([]byte(text))
+		return fmt.Sprintf("%X-%X-%X-%X-%X", sum[:4], sum[4:6], sum[6:8], sum[8:10], sum[10:16])
+	}
 	w.Header().Set("Content-Type", "application/x-apple-aspen-config")
 	w.Header().Set("Content-Disposition", `attachment; filename="mail.mobileconfig"`)
-	render(w, profileXML, settings{Address: a.String(), Hostname: h.Hostname, ID: id})
+	render(w, profileXML, settings{
+		Hostname: hostname, Address: a.Address, Name: a.Name, Password: a.Password, ID: uuid(a.Address), AccountID: uuid(a.Address + " account")})
+}
+
+// ThunderbirdAccount returns an account as Thunderbird for Android reads it
+// from a QR code. The format is qr-code-format.md in its repository.
+func ThunderbirdAccount(hostname string, a Account) (string, error) {
+	const imap, smtp, tls, plain = 0, 0, 3, 1
+	b, err := json.Marshal([]any{
+		1, []int{1, 1},
+		[]any{imap, hostname, 993, tls, plain, a.Address, "", a.Password},
+		[]any{[]any{
+			[]any{smtp, hostname, 465, tls, plain, a.Address, a.Password},
+			[]string{a.Address, a.Name},
+		}},
+	})
+	return string(b), err
 }

@@ -51,3 +51,11 @@ func TestHandler(t *testing.T) {
 		}
 	}
 }
+
+func TestThunderbirdAccount(t *testing.T) {
+	got, err := ThunderbirdAccount("mx.example.org", Account{Address: "ann@example.org", Name: "Ann", Password: "secret"})
+	want := `[1,[1,1],[0,"mx.example.org",993,3,1,"ann@example.org","","secret"],[[[0,"mx.example.org",465,3,1,"ann@example.org","secret"],["ann@example.org","Ann"]]]]`
+	if err != nil || got != want {
+		t.Errorf("got %s, %v", got, err)
+	}
+}

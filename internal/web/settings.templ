@@ -76,6 +76,20 @@ type devicesProps struct {
 	Devices  []string
 	New      string // the device that was just added
 	Password string
+	Apple    qrPicture // a link to the settings for a phone
+	Android  qrPicture // the settings themselves
+}
+
+templ phoneCode(title, help string, code qrPicture) {
+	<figure class="phone-code">
+		<svg viewBox={ code.viewBox() } role="img" aria-label={ tr(ctx, "QR code: ", "QR-код: ") + title } shape-rendering="crispEdges">
+			<path d={ code.path }></path>
+		</svg>
+		<figcaption>
+			<strong>{ title }</strong>
+			<span>{ help }</span>
+		</figcaption>
+	</figure>
 }
 
 templ devicesPage(p devicesProps) {
@@ -86,7 +100,11 @@ templ devicesPage(p devicesProps) {
 			}
 		}
 		if p.Password != "" {
-			@ruta.Card(ruta.CardProps{Title: p.New, Description: tr(ctx, "Copy the password now: it will not be shown again.", "Скопіюйте пароль зараз: більше його не буде показано.")}) {
+			@ruta.Card(ruta.CardProps{Title: p.New, Description: tr(ctx, "Scan a code with the phone, or copy the password. They will not be shown again.", "Відскануйте код телефоном або скопіюйте пароль. Більше їх не буде показано.")}) {
+				<div class="phone-codes">
+					@phoneCode("iPhone, iPad", tr(ctx, "Point the camera, open the link, then install the profile in Settings. The link works for 10 minutes.", "Наведіть камеру, відкрийте посилання, а потім установіть профіль у Параметрах. Посилання діє 10 хвилин."), p.Apple)
+					@phoneCode("Android", tr(ctx, "In Thunderbird, choose to import an account with a QR code.", "У Thunderbird виберіть імпорт облікового запису за QR-кодом."), p.Android)
+				</div>
 				@ruta.FormGrid() {
 					@ruta.CopyField(ruta.CopyFieldProps{FieldProps: ruta.FieldProps{Name: "app-password", Label: tr(ctx, "Password", "Пароль")}, Value: p.Password})
 					@ruta.CopyField(ruta.CopyFieldProps{FieldProps: ruta.FieldProps{Name: "app-user", Label: tr(ctx, "User name", "Ім'я користувача")}, Value: p.User.Address})
