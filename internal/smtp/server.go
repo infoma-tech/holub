@@ -83,10 +83,11 @@ type session struct {
 	from       address.Address // zero for a bounce
 	recipients []string        // addresses as given
 	accounts   []int64         // without duplicates
+	messageID  string
 }
 
 func (s *session) Reset() {
-	s.from, s.recipients, s.accounts = address.Address{}, nil, nil
+	s.from, s.recipients, s.accounts, s.messageID = address.Address{}, nil, nil, ""
 }
 
 func (s *session) Logout() error { return nil }
@@ -105,6 +106,14 @@ func (s *session) Mail(from string, _ *smtp.MailOptions) error {
 }
 
 func (s *session) Rcpt(to string, _ *smtp.RcptOptions) error {
+	err := s.addRecipient(to)
+	if err != nil {
+		s.log.Info("recipient refused", "helo", s.helo(), "tls", s.tlsVersion(), "from", s.from.String(), "to", to, "err", err)
+	}
+	return err
+}
+
+func (s *session) addRecipient(to string) error {
 	id, err := s.in.Store.Lookup(context.Background(), to)
 	switch {
 	case errors.Is(err, store.ErrNoDomain):
@@ -126,7 +135,18 @@ func (s *session) Rcpt(to string, _ *smtp.RcptOptions) error {
 
 func (s *session) Data(r io.Reader) error {
 	received := time.Now()
-	f, total, err := receive(s.in.TempDir, r, s.log)
+	id := strings.ToLower(rand.Text())
+	log := s.log.With("id", id, "helo", s.helo(), "tls", s.tlsVersion(), "from", s.from.String(), "to", s.recipients)
+	err := s.accept(r, id, received, log)
+	if err != nil {
+		log.Info("message refused", "message_id", s.messageID, "duration_ms", time.Since(received).Milliseconds(), "err", err)
+	}
+	return err
+}
+
+// accept checks and delivers a message. Its errors are SMTP replies.
+func (s *session) accept(r io.Reader, id string, received time.Time, log *slog.Logger) error {
+	f, total, err := receive(s.in.TempDir, r, log)
 	if err != nil {
 		return err
 	}
@@ -139,22 +159,21 @@ func (s *session) Data(r io.Reader) error {
 	ctx, cancel := context.WithTimeout(context.Background(), checkTimeout)
 	defer cancel()
 	env := envelope{ip: s.ip, helo: s.helo(), from: s.from}
-	act, results, err := authenticate(ctx, s.in.Resolver, s.in.Hostname, env, f, total)
+	v, err := authenticate(ctx, s.in.Resolver, env, f, total)
 	if err != nil {
 		return refuse(550, smtp.EnhancedCode{5, 7, 1}, "The message needs one From header with one address")
 	}
-	id := strings.ToLower(rand.Text())
-	log := s.log.With("id", id, "from", s.from.String(), "to", s.recipients)
-	if act == reject {
-		log.Info("message refused by the sender's DMARC policy")
+	log = log.With("size", total, "from_domain", v.domain, "spf", v.spf, "dkim", v.dkim, "dmarc", v.dmarc)
+	if v.action == reject {
+		log.Info("message fails the sender's DMARC policy")
 		return refuse(550, smtp.EnhancedCode{5, 7, 1}, "Refused by the DMARC policy of the sender's domain")
 	}
 	role := store.Inbox
-	if act == quarantine {
+	if v.action == quarantine {
 		role = store.Junk
 	}
 
-	added := "Return-Path: <" + s.from.String() + ">\r\n" + results + s.receivedHeader(id, received)
+	added := "Return-Path: <" + s.from.String() + ">\r\n" + v.header(s.in.Hostname) + s.receivedHeader(id, received)
 	for _, account := range s.accounts {
 		body := io.NewSectionReader(f, size, total-size)
 		raw := io.MultiReader(strings.NewReader(added), bytes.NewReader(header), body)
@@ -165,7 +184,7 @@ func (s *session) Data(r io.Reader) error {
 			return tryLater()
 		}
 	}
-	log.Info("message delivered", "mailbox", role)
+	log.Info("message delivered", "mailbox", role, "message_id", s.messageID, "duration_ms", time.Since(received).Milliseconds())
 	return nil
 }
 
@@ -236,6 +255,9 @@ func (s *session) trustedHeader(f *os.File) (header []byte, size int64, err erro
 			case "Received":
 				hops++
 				drop = false
+			case "Message-Id":
+				s.messageID = logged(value)
+				drop = false
 			case "Return-Path":
 				drop = true
 			case "Authentication-Results":
@@ -271,6 +293,19 @@ func (s *session) helo() string {
 		return ""
 	}
 	return domain
+}
+
+func (s *session) tlsVersion() string {
+	if state, ok := s.conn.TLSConnectionState(); ok {
+		return tls.VersionName(state.Version)
+	}
+	return "none"
+}
+
+// logged shortens what a stranger wrote for the log.
+func logged(value string) string {
+	value = strings.TrimSpace(value)
+	return value[:min(len(value), 200)]
 }
 
 func (s *session) receivedHeader(id string, at time.Time) string {

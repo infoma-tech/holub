@@ -144,6 +144,9 @@ func write(b *strings.Builder, prefix string, a slog.Attr) {
 	if list, ok := value.Any().([]string); ok {
 		text = strings.Join(list, ", ")
 	}
+	if text == "" {
+		return
+	}
 	if b.Len() > 0 {
 		b.WriteString(" ")
 	}

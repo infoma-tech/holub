@@ -372,8 +372,9 @@ func TestForeignSignatures(t *testing.T) {
 	}
 	msg := read("signed.eml")
 	for raw, want := range map[string]action{msg: accept, strings.Replace(msg, "noon", "nine", 1): reject} {
-		got, header, err := authenticate(t.Context(), resolver, "mx.example.org", envelope{ip: net.IPv4(192, 0, 2, 9)}, strings.NewReader(raw), int64(len(raw)))
+		v, err := authenticate(t.Context(), resolver, envelope{ip: net.IPv4(192, 0, 2, 9)}, strings.NewReader(raw), int64(len(raw)))
 		check(t, err)
+		got, header := v.action, v.header("mx.example.org")
 		if n := strings.Count(header, "dkim=pass header.d=example.org"); got != want || (n == 2) != (want == accept) {
 			t.Errorf("got action %d, want %d, with\n%s", got, want, header)
 		}

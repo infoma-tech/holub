@@ -1,8 +1,11 @@
 package imap
 
 import (
+	"crypto/tls"
+	"io"
 	"log/slog"
 	"net"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +14,7 @@ import (
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
 
+	"github.com/infoma-tech/holub/internal/journal"
 	"github.com/infoma-tech/holub/internal/store"
 )
 
@@ -224,5 +228,31 @@ func TestReadOnly(t *testing.T) {
 	}
 	if c.Store(imap.SeqSetNum(1), &imap.StoreFlags{Op: imap.StoreFlagsAdd, Flags: []imap.Flag{imap.FlagDeleted}}, nil).Close() == nil {
 		t.Error("STORE worked")
+	}
+}
+
+// A mail program set to STARTTLS talks without TLS. The log must say who it is.
+func TestPlainClientOnTLSPort(t *testing.T) {
+	web := httptest.NewUnstartedServer(nil)
+	web.StartTLS()
+	t.Cleanup(web.Close)
+	recent := journal.New()
+	server := (&Server{Log: slog.New(recent.Handler(slog.NewTextHandler(t.Output(), nil)))}).New()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	check(t, err)
+	go func() { _ = server.Serve(tls.NewListener(ln, &tls.Config{Certificates: web.TLS.Certificates})) }()
+	t.Cleanup(func() { _ = server.Close() })
+
+	conn, err := net.Dial("tcp", ln.Addr().String())
+	check(t, err)
+	defer func() { _ = conn.Close() }()
+	_, err = io.WriteString(conn, "a1 CAPABILITY\r\n")
+	check(t, err)
+	_, _ = io.ReadAll(conn)
+	lines, _ := recent.Lines()
+	if len(lines) == 0 || !slices.ContainsFunc(lines, func(l journal.Line) bool {
+		return l.Message == "imap tls handshake failed" && strings.HasPrefix(l.Details, "remote=127.0.0.1 ")
+	}) {
+		t.Errorf("log: %+v", lines)
 	}
 }

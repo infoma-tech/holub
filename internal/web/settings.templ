@@ -379,7 +379,7 @@ templ logCard(lines []journal.Line) {
 templ queuePage(list []store.Outgoing, lines []journal.Line) {
 	@adminPage("queue") {
 		if len(list) == 0 {
-			@ruta.EmptyState(ruta.EmptyStateProps{Compact: true, Title: tr(ctx, "Nothing is waiting", "Черга порожня"), Description: tr(ctx, "Mail stays here only until it is delivered. What happened to it is in the log.", "Лист буває тут лише до доставки. Що з ним сталося, видно в журналі.")})
+			@ruta.EmptyState(ruta.EmptyStateProps{Compact: true, Title: tr(ctx, "The queue is empty: mail leaves it as soon as it is delivered", "Черга порожня: лист зникає з неї одразу після доставки")})
 		} else {
 			@ruta.Card(ruta.CardProps{Title: tr(ctx, "Waiting mail", "Листи в черзі"), Flush: true}) {
 				@ruta.Table(ruta.TableProps{Caption: tr(ctx, "Waiting mail", "Листи в черзі"), CaptionHidden: true, Stack: true}) {

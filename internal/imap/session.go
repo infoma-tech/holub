@@ -24,7 +24,8 @@ type session struct {
 	mu      sync.Mutex
 	account *store.Account // nil before login and after Close
 	release func()
-	view    *view // nil if no mailbox is selected
+	since   time.Time // of the login
+	view    *view     // nil if no mailbox is selected
 }
 
 var _ imapserver.SessionIMAP4rev2 = (*session)(nil)
@@ -35,6 +36,7 @@ func (s *session) Close() error {
 	if s.account != nil {
 		s.release()
 		s.account = nil
+		s.log.Info("imap session ended", "duration_ms", time.Since(s.since).Milliseconds())
 	}
 	return nil
 }
@@ -53,7 +55,9 @@ func (s *session) Login(username, password string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.account, s.release = account, release
+	s.account, s.release, s.since = account, release, time.Now()
+	s.log = s.log.With("account", id)
+	s.log.Info("imap login", "user", username)
 	return nil
 }
 

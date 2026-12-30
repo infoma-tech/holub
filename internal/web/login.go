@@ -40,6 +40,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.tries.forget(address)
+	h.Log.Info("web login", "account", id, "user", address)
 	if err := h.startSession(w, r, id); err != nil {
 		h.fail(w, r, err)
 		return

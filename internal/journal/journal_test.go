@@ -14,7 +14,7 @@ func TestJournal(t *testing.T) {
 	log := slog.New(j.Handler(slog.NewTextHandler(&out, nil)))
 
 	log.Debug("not shown")
-	log.With("account", 1).WithGroup("mail").Info("message sent", "to", []string{"ann@example.org", "ben@example.org"}, "err", "a\nb")
+	log.With("account", 1).WithGroup("mail").Info("message sent", "to", []string{"ann@example.org", "ben@example.org"}, "reply", "", "err", "a\nb")
 	select {
 	case <-changed:
 	default:

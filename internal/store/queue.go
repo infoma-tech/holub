@@ -24,6 +24,7 @@ type Submission struct {
 
 // Delivery is a message on its way to one or more recipients in one domain.
 type Delivery struct {
+	ID         string // of the submission
 	Blob       string
 	Sender     string
 	Domain     string
@@ -153,7 +154,7 @@ func (a *Account) ClaimDeliveries(ctx context.Context, now time.Time, lease time
 			key := [2]string{submission, d.Domain}
 			i, ok := index[key]
 			if !ok {
-				d.CreatedAt = time.Unix(created, 0)
+				d.ID, d.CreatedAt = submission, time.Unix(created, 0)
 				i = len(list)
 				index[key] = i
 				list = append(list, d)

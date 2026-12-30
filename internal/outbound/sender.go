@@ -52,32 +52,53 @@ func public(ip netip.Addr) bool {
 }
 
 // send returns one result for each recipient.
-func (s *Sender) send(ctx context.Context, d store.Delivery, f *os.File) []error {
+func (s *Sender) send(ctx context.Context, d store.Delivery, f *os.File) (route, []error) {
 	hosts, err := s.mailServers(ctx, d.Domain)
 	if err != nil {
-		return same(d, err)
+		return route{}, same(d, err)
 	}
 	sts := s.policy(ctx, d.Domain)
+	via := route{sts: "none"}
+	if sts != nil {
+		via.sts = sts.mode
+	}
 	var last error
 	for _, host := range hosts {
 		if sts.enforced() && !sts.allows(host) {
 			last = cmp.Or(last, fmt.Errorf("%s is not in the domain's MTA-STS policy", host))
 			continue
 		}
+		via.host = host
 		client, err := s.connect(ctx, host, sts.enforced())
 		if err != nil {
 			last = fmt.Errorf("%s: %w", host, err)
 			continue
 		}
-		results := s.transfer(client, d, f)
+		client.describe(&via)
+		reply, results := s.transfer(client, d, f)
+		via.reply = reply
 		for i, err := range results {
 			if err != nil {
 				results[i] = fmt.Errorf("%s: %w", host, err)
 			}
 		}
-		return results
+		return via, results
 	}
-	return same(d, last)
+	return via, same(d, last)
+}
+
+// connection is a client and what lies under it.
+type connection struct {
+	*smtp.Client
+	conn net.Conn
+}
+
+func (c *connection) describe(r *route) {
+	r.remote, _, _ = net.SplitHostPort(c.conn.RemoteAddr().String())
+	r.tls = "none"
+	if secure, ok := c.conn.(*tls.Conn); ok {
+		r.tls = tls.VersionName(secure.ConnectionState().Version)
+	}
 }
 
 // mailServers returns the hosts that take mail for a domain, best first.
@@ -137,7 +158,7 @@ func (s *Sender) dial(ctx context.Context, host, port string) (net.Conn, error) 
 // connect returns a client that is ready for MAIL. If the policy does not ask
 // for a verified certificate, any encryption is better than none, and none is
 // better than no delivery.
-func (s *Sender) connect(ctx context.Context, host string, verified bool) (*smtp.Client, error) {
+func (s *Sender) connect(ctx context.Context, host string, verified bool) (*connection, error) {
 	client, err := s.open(ctx, host, &tls.Config{ServerName: host, RootCAs: s.roots, InsecureSkipVerify: !verified}, verified)
 	var broken handshakeError
 	if errors.As(err, &broken) && !verified {
@@ -150,13 +171,13 @@ type handshakeError struct{ error }
 
 // open starts the conversation itself up to STARTTLS, because the library would
 // introduce us as "localhost" there.
-func (s *Sender) open(ctx context.Context, host string, config *tls.Config, needTLS bool) (*smtp.Client, error) {
+func (s *Sender) open(ctx context.Context, host string, config *tls.Config, needTLS bool) (*connection, error) {
 	conn, err := s.dial(ctx, host, s.port)
 	if err != nil {
 		return nil, err
 	}
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
-	fail := func(err error) (*smtp.Client, error) {
+	fail := func(err error) (*connection, error) {
 		stop()
 		_ = conn.Close()
 		return nil, err
@@ -202,7 +223,7 @@ func (s *Sender) open(ctx context.Context, host string, config *tls.Config, need
 	if err := client.Hello(s.Hostname); err != nil {
 		return fail(err)
 	}
-	return client, nil
+	return &connection{client, conn}, nil
 }
 
 // greetedConn repeats the greeting, which the library waits for.
@@ -218,17 +239,18 @@ func (c *greetedConn) Read(p []byte) (int, error) {
 	return c.Conn.Read(p)
 }
 
-// transfer sends the message and returns one result for each recipient.
-func (s *Sender) transfer(c *smtp.Client, d store.Delivery, f *os.File) []error {
+// transfer sends the message. It returns the reply to it, and one result for
+// each recipient.
+func (s *Sender) transfer(c *connection, d store.Delivery, f *os.File) (reply string, results []error) {
 	defer func() { _ = c.Close() }()
 	info, err := f.Stat()
 	if err != nil {
-		return same(d, err)
+		return "", same(d, err)
 	}
 	if err := c.Mail(d.Sender, &smtp.MailOptions{Size: info.Size()}); err != nil {
-		return same(d, err)
+		return "", same(d, err)
 	}
-	results := make([]error, len(d.Recipients))
+	results = make([]error, len(d.Recipients))
 	accepted := 0
 	for i, r := range d.Recipients {
 		if results[i] = c.Rcpt(r.Address, nil); results[i] == nil {
@@ -237,13 +259,16 @@ func (s *Sender) transfer(c *smtp.Client, d store.Delivery, f *os.File) []error 
 	}
 	if accepted == 0 {
 		_ = c.Quit()
-		return results
+		return "", results
 	}
 	w, err := c.Data()
 	if err == nil {
 		if _, err = io.Copy(w, io.NewSectionReader(f, 0, info.Size())); err == nil {
 			// Closing after a failed copy would end the message, cut short.
-			err = w.Close()
+			var answer *smtp.DataResponse
+			if answer, err = w.CloseWithResponse(); err == nil {
+				reply = oneLine(answer.StatusText)
+			}
 		}
 	}
 	for i := range results {
@@ -254,5 +279,5 @@ func (s *Sender) transfer(c *smtp.Client, d store.Delivery, f *os.File) []error 
 	if err == nil {
 		_ = c.Quit()
 	}
-	return results
+	return reply, results
 }

@@ -81,6 +81,8 @@ func (s *submitter) Auth(mechanism string) (sasl.Server, error) {
 			return tryLater()
 		}
 		s.account = id
+		s.log = s.log.With("account", id)
+		s.log.Info("submission login", "user", username)
 		return nil
 	}), nil
 }
@@ -146,7 +148,11 @@ func (s *submitter) Data(r io.Reader) error {
 		return err
 	}
 	defer discard(f)
-	return s.sub.submit(s.log, Mail{Account: s.account, Sender: s.from.String(), Recipients: s.recipients}, "ESMTPSA", f, size)
+	err = s.sub.submit(s.log, Mail{Account: s.account, Sender: s.from.String(), Recipients: s.recipients}, "ESMTPSA", f, size)
+	if err != nil {
+		s.log.Info("submission refused", "from", s.from.String(), "to", s.recipients, "size", size, "err", err)
+	}
+	return err
 }
 
 // Mail is a message to send, without its content.
@@ -188,6 +194,7 @@ func (sub *Submission) Submit(m Mail, write func(io.Writer) error) error {
 }
 
 func (sub *Submission) submit(log *slog.Logger, m Mail, protocol string, f *os.File, size int64) error {
+	started := time.Now()
 	from, err := fromAddress(io.NewSectionReader(f, 0, size))
 	if err != nil {
 		return refuse(550, smtp.EnhancedCode{5, 6, 0}, "The message needs one From header with one address")
@@ -241,7 +248,8 @@ func (sub *Submission) submit(log *slog.Logger, m Mail, protocol string, f *os.F
 		log.Error("submit", "err", err)
 		return tryLater()
 	}
-	log.Info("message submitted", "id", id, "from", m.Sender, "to", m.Recipients)
+	log.Info("message submitted", "id", id, "via", protocol, "from", m.Sender, "to", m.Recipients, "size", size,
+		"dkim_keys", len(keys), "duration_ms", time.Since(started).Milliseconds())
 	sub.Queued(m.Account)
 	return nil
 }

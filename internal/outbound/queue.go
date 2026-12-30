@@ -153,7 +153,7 @@ func (q *Queue) start(ctx context.Context, id int64, slots chan struct{}, runnin
 }
 
 func (q *Queue) deliver(ctx context.Context, id int64, d store.Delivery) {
-	log := q.Log.With("account", id, "from", d.Sender, "domain", d.Domain, "attempt", d.Attempts)
+	log := q.Log.With("account", id, "id", d.ID, "from", d.Sender, "domain", d.Domain, "attempt", d.Attempts)
 	account, release, err := q.Store.Account(context.WithoutCancel(ctx), id)
 	if err != nil {
 		log.Error("open account for delivery", "err", err)
@@ -166,19 +166,23 @@ func (q *Queue) deliver(ctx context.Context, id int64, d store.Delivery) {
 	var done, later []int64
 	var failed []failure
 	reason := ""
-	results := q.attempt(ctx, account, d)
+	started := time.Now()
+	via, results := q.attempt(ctx, account, d)
+	log = log.With("host", via.host, "remote", via.remote, "tls", via.tls, "mta_sts", via.sts,
+		"duration_ms", time.Since(started).Milliseconds(), "age_s", int64(time.Since(d.CreatedAt).Seconds()))
+	retryAt := time.Now().Add(backoff(d.Attempts))
 	for i, r := range d.Recipients {
 		err := results[i]
 		switch {
 		case err == nil:
-			log.Info("message sent", "to", r.Address)
+			log.Info("message sent", "to", r.Address, "reply", via.reply)
 			done = append(done, r.ID)
 		case permanent(err) || time.Since(d.CreatedAt) > giveUpAfter:
 			log.Info("message bounced", "to", r.Address, "err", err)
 			done = append(done, r.ID)
 			failed = append(failed, failure{r.Address, err})
 		default:
-			log.Info("message delayed", "to", r.Address, "err", err)
+			log.Info("message delayed", "to", r.Address, "retry_at", retryAt, "err", err)
 			later = append(later, r.ID)
 			reason = oneLine(err.Error())
 		}
@@ -195,7 +199,7 @@ func (q *Queue) deliver(ctx context.Context, id int64, d store.Delivery) {
 		}
 	}
 	if len(later) > 0 {
-		if err := account.RetryDelivery(saving, later, time.Now().Add(backoff(d.Attempts)), reason); err != nil {
+		if err := account.RetryDelivery(saving, later, retryAt, reason); err != nil {
 			log.Error("put off delivery", "err", err)
 		}
 	}
@@ -206,19 +210,28 @@ func backoff(attempts int) time.Duration {
 	return min(5*time.Minute<<min(attempts-1, 10), 8*time.Hour)
 }
 
+// route tells how a message travelled, for the log.
+type route struct {
+	host   string // of the last server that was tried
+	remote string // its address
+	tls    string // the version, or none
+	sts    string // the mode of the domain's MTA-STS policy
+	reply  string // to the message
+}
+
 // attempt returns one result for each recipient.
-func (q *Queue) attempt(ctx context.Context, account *store.Account, d store.Delivery) []error {
+func (q *Queue) attempt(ctx context.Context, account *store.Account, d store.Delivery) (route, []error) {
 	f, err := account.OpenBlob(d.Blob)
 	if err != nil {
-		return same(d, err)
+		return route{}, same(d, err)
 	}
 	defer func() { _ = f.Close() }()
 	local, err := q.Store.Serves(ctx, d.Domain)
 	if err != nil {
-		return same(d, err)
+		return route{}, same(d, err)
 	}
 	if local {
-		return q.deliverHere(ctx, d, f)
+		return route{host: "local"}, q.deliverHere(ctx, d, f)
 	}
 	return q.Sender.send(ctx, d, f)
 }

@@ -349,7 +349,8 @@ func TestPolicyIsEnforced(t *testing.T) {
 			file, err := f.account.OpenBlob(list[0].Blob)
 			check(t, err)
 			defer func() { _ = file.Close() }()
-			err = f.sender.send(t.Context(), list[0], file)[0]
+			_, results := f.sender.send(t.Context(), list[0], file)
+			err = results[0]
 			if (err == nil) != tt.ok || permanent(err) || (len(f.remote.messages()) == 1) != tt.ok {
 				t.Errorf("got %v", err)
 			}

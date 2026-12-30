@@ -2,6 +2,7 @@ package smtp
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -38,13 +39,26 @@ type envelope struct {
 	from address.Address // zero for bounces, which have no sender
 }
 
-// authenticate checks SPF, DKIM and DMARC. It returns what to do with the
-// message and the header that records the results. An error means that the
-// message has no usable From header.
-func authenticate(ctx context.Context, resolver Resolver, hostname string, env envelope, msg io.ReaderAt, size int64) (action, string, error) {
+// verdict is what the checks of a message found.
+type verdict struct {
+	action  action
+	results []string // for Authentication-Results
+	domain  string   // of the From header
+	spf     string
+	dkim    string // the domains that signed, or none
+	dmarc   string
+}
+
+func (v verdict) header(hostname string) string {
+	return "Authentication-Results: " + hostname + ";\r\n\t" + strings.Join(v.results, ";\r\n\t") + "\r\n"
+}
+
+// authenticate checks SPF, DKIM and DMARC. An error means that the message has
+// no usable From header.
+func authenticate(ctx context.Context, resolver Resolver, env envelope, msg io.ReaderAt, size int64) (verdict, error) {
 	from, err := fromDomain(io.NewSectionReader(msg, 0, size))
 	if err != nil {
-		return reject, "", err
+		return verdict{action: reject}, err
 	}
 	lookupTXT := func(name string) ([]string, error) { return resolver.LookupTXT(ctx, name) }
 
@@ -112,8 +126,14 @@ func authenticate(ctx context.Context, resolver Resolver, hostname string, env e
 	}
 	results = append(results, fmt.Sprintf("dmarc=%s header.from=%s", status, from))
 
-	header := "Authentication-Results: " + hostname + ";\r\n\t" + strings.Join(results, ";\r\n\t") + "\r\n"
-	return decide(status, policy, len(passed) > 0), header, nil
+	return verdict{
+		action:  decide(status, policy, len(passed) > 0),
+		results: results,
+		domain:  from,
+		spf:     string(spfResult),
+		dkim:    cmp.Or(strings.Join(signers, ","), "none"),
+		dmarc:   status,
+	}, nil
 }
 
 // decide applies the sender's DMARC policy, and distrusts mail that nobody

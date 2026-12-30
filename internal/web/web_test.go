@@ -470,7 +470,7 @@ func TestEvents(t *testing.T) {
 	}
 
 	f.post("/login", url.Values{"address": {"ann@example.org"}, "password": {"wrong"}})
-	contains(t, read(r), "event: log\ndata: 1\n")
+	contains(t, read(r), "event: log\ndata: 2\n")
 
 	ben := f.login("ben@example.org")
 	r2, err := ben.Get(f.url + "/events")

@@ -2238,7 +2238,7 @@ func queuePage(list []store.Outgoing, lines []journal.Line) templ.Component {
 			}
 			ctx = templ.InitializeContext(ctx)
 			if len(list) == 0 {
-				templ_7745c5c3_Err = ruta.EmptyState(ruta.EmptyStateProps{Compact: true, Title: tr(ctx, "Nothing is waiting", "Черга порожня"), Description: tr(ctx, "Mail stays here only until it is delivered. What happened to it is in the log.", "Лист буває тут лише до доставки. Що з ним сталося, видно в журналі.")}).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ruta.EmptyState(ruta.EmptyStateProps{Compact: true, Title: tr(ctx, "The queue is empty: mail leaves it as soon as it is delivered", "Черга порожня: лист зникає з неї одразу після доставки")}).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}

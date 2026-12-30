@@ -3,9 +3,12 @@ package imap
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"io/fs"
 	"log/slog"
+	"net"
+	"time"
 
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapserver"
@@ -25,10 +28,17 @@ type Server struct {
 // maxAppend is the size limit of an uploaded message.
 const maxAppend = 50 << 20
 
+const handshakeTime = 30 * time.Second
+
 func (s *Server) New() *imapserver.Server {
 	return imapserver.New(&imapserver.Options{
 		NewSession: func(c *imapserver.Conn) (imapserver.Session, *imapserver.GreetingData, error) {
-			return &session{server: s, conn: c, log: s.Log.With("remote", c.NetConn().RemoteAddr().String())}, nil, nil
+			remote, _, _ := net.SplitHostPort(c.NetConn().RemoteAddr().String())
+			log := s.Log.With("remote", remote)
+			if err := handshake(c.NetConn(), log); err != nil {
+				return nil, nil, err
+			}
+			return &session{server: s, conn: c, log: log}, nil, nil
 		},
 		// No BINARY: the library leaves the offset out of partial answers.
 		Caps: imap.CapSet{
@@ -49,6 +59,22 @@ func (s *Server) New() *imapserver.Server {
 		Logger:       slog.NewLogLogger(s.Log.Handler(), slog.LevelInfo),
 		InsecureAuth: s.InsecureAuth,
 	})
+}
+
+// handshake starts TLS now, because the library's message about a failure does
+// not say who called. Most often that is a mail program set to STARTTLS.
+func handshake(conn net.Conn, log *slog.Logger) error {
+	secure, ok := conn.(*tls.Conn)
+	if !ok {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(background, handshakeTime)
+	defer cancel()
+	if err := secure.HandshakeContext(ctx); err != nil {
+		log.Info("imap tls handshake failed", "err", err)
+		return &imap.Error{Type: imap.StatusResponseTypeBye, Text: "This port needs TLS"}
+	}
+	return nil
 }
 
 // failure turns errors of the store into IMAP responses. Others stay as they
