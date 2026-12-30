@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/infoma-tech/ruta"
+	"github.com/infoma-tech/ruta/ds"
 
 	"github.com/infoma-tech/holub/internal/message"
 	"github.com/infoma-tech/holub/internal/store"
@@ -19,12 +20,25 @@ templ tool(icon ruta.IconName, label, do, key string) {
 	@ruta.IconButton(ruta.IconButtonProps{Icon: icon, Label: label, Type: ruta.ButtonSubmit, Attrs: templ.Attributes{"name": "do", "value": do, "data-key": key}})
 }
 
+// destroyTool asks first when it acts on the list: that may be a whole mailbox.
+templ destroyTool(label, question string, open bool) {
+	if open {
+		@tool(ruta.IconTrash, label, "destroy", "#")
+	} else {
+		{{ ask := ruta.Confirm{Question: question, ConfirmLabel: tr(ctx, "Delete", "Видалити"), Tone: ruta.Danger} }}
+		@ruta.IconButton(ruta.IconButtonProps{Icon: ruta.IconTrash, Label: label, Type: ruta.ButtonSubmit,
+			Attrs: ds.Merge(ask.FormAttrs(), templ.Attributes{"name": "do", "value": "destroy"})})
+	}
+}
+
 templ mailPage(p mailProps) {
-	{{ split := ruta.SplitViewProps{
-		ListLabel: p.Mailbox.title(ctx),
-		ListAttrs: templ.Attributes{"id": fmt.Sprintf("list-%d", p.Mailbox.ID)},
-		Empty:     ruta.EmptyState(ruta.EmptyStateProps{Icon: ruta.IconInbox, Title: tr(ctx, "No conversation is open", "Розмову не відкрито")}),
-	} }}
+	{{
+		split := ruta.SplitViewProps{
+			ListLabel: p.Mailbox.title(ctx),
+			ListAttrs: templ.Attributes{"id": fmt.Sprintf("list-%d", p.Mailbox.ID)},
+			Empty:     ruta.EmptyState(ruta.EmptyStateProps{Icon: ruta.IconInbox, Title: tr(ctx, "No conversation is open", "Розмову не відкрито")}),
+		}
+	}}
 	if p.Thread != 0 {
 		{{ split.Detail, split.DetailLabel = reader(p), tr(ctx, "Conversation", "Розмова") }}
 		{{ split.DetailAttrs = templ.Attributes{"id": fmt.Sprintf("reader-%d", p.Thread)} }}
@@ -43,7 +57,28 @@ func (p mailProps) heading(ctx context.Context) string {
 
 templ threadList(p mailProps) {
 	<form { post(p.list())... }>
-		@ruta.PaneHead(ruta.PaneHeadProps{Title: p.heading(ctx), HeadingLevel: 1, Selection: selectionTools(p), SelectionLabel: tr(ctx, "Selected conversations", "Вибрані розмови")})
+		// The order in the bar is that of the rows: first what selects, then the name.
+		@ruta.PaneHead(ruta.PaneHeadProps{}) {
+			if len(p.Rows) > 0 {
+				@ruta.Checkbox(p.selectAll(ctx))
+			}
+			<h1 class="r-pane-title">{ p.heading(ctx) }</h1>
+			<div class="r-pane-selection" role="group" aria-label={ tr(ctx, "Selected conversations", "Вибрані розмови") }>
+				@selectionTools(p)
+			</div>
+			if p.emptyable() {
+				@ruta.ConfirmButton(ruta.ConfirmButtonProps{
+					ButtonProps:  ruta.ButtonProps{Variant: ruta.Ghost, Size: ruta.Small, Type: ruta.ButtonSubmit, Attrs: templ.Attributes{"form": "empty", "class": "empty-all"}},
+					Question:     tr(ctx, "Delete everything here for good? Messages: ", "Видалити все звідси назавжди? Листів: ") + strconv.Itoa(int(p.Status.Messages)),
+					ConfirmLabel: tr(ctx, "Delete all", "Видалити все"),
+				}) {
+					{ tr(ctx, "Empty", "Очистити") }
+				}
+			}
+		}
+		if len(p.Rows) > 0 && p.Search == "" {
+			<p class="all-selected">{ tr(ctx, "Everything in the folder is selected. Messages: ", "Вибрано все в папці. Листів: ") + strconv.Itoa(int(p.Status.Messages)) }</p>
+		}
 		if len(p.Rows) == 0 {
 			if p.Search != "" {
 				@ruta.EmptyState(ruta.EmptyStateProps{Compact: true, Title: tr(ctx, "Nothing found", "Нічого не знайдено")})
@@ -78,17 +113,24 @@ templ threadList(p mailProps) {
 			}
 		</p>
 	}
-	if (p.Mailbox.Role == store.Trash || p.Mailbox.Role == store.Junk) && p.Search == "" && len(p.Rows) > 0 {
-		<form class="list-more" { post(fmt.Sprintf("/mail/%d/empty", p.Mailbox.ID))... }>
-			@ruta.ConfirmButton(ruta.ConfirmButtonProps{
-				ButtonProps:  ruta.ButtonProps{Variant: ruta.Ghost, Type: ruta.ButtonSubmit, Icon: ruta.IconTrash},
-				Question:     tr(ctx, "Delete everything here for good?", "Видалити все звідси назавжди?"),
-				ConfirmLabel: tr(ctx, "Delete all", "Видалити все"),
-			}) {
-				{ tr(ctx, "Delete all", "Видалити все") }
-			}
-		</form>
+	if p.emptyable() {
+		<form id="empty" { post(fmt.Sprintf("/mail/%d/empty", p.Mailbox.ID))... }></form>
 	}
+}
+
+func (p mailProps) emptyable() bool {
+	return (p.Mailbox.Role == store.Trash || p.Mailbox.Role == store.Junk) && p.Search == "" && len(p.Rows) > 0
+}
+
+// selectAll stands for the whole mailbox, also for what the list does not show.
+// In search results it only ticks what is shown.
+func (p mailProps) selectAll(ctx context.Context) ruta.CheckProps {
+	c := ruta.CheckProps{ID: "select-all", LabelHidden: true, Label: tr(ctx, "Select all that is found", "Вибрати все знайдене")}
+	if p.Search == "" {
+		c.Name, c.Value = "all", strconv.FormatInt(p.Status.Newest, 10)
+		c.Label = tr(ctx, "Select everything in the folder", "Вибрати все в папці")
+	}
+	return c
 }
 
 func several(count int) string {
@@ -119,9 +161,9 @@ templ moveTools(p mailProps, keys bool) {
 	switch p.Mailbox.Role {
 		case store.Trash, store.Junk:
 			@tool(ruta.IconInbox, tr(ctx, "Move to Inbox", "Перенести у вхідні"), "inbox", "")
-			@tool(ruta.IconTrash, tr(ctx, "Delete for good", "Видалити назавжди"), "destroy", key(keys, "#"))
+			@destroyTool(tr(ctx, "Delete for good", "Видалити назавжди"), tr(ctx, "Delete the selected mail for good?", "Видалити вибране назавжди?"), keys)
 		case store.Drafts:
-			@tool(ruta.IconTrash, tr(ctx, "Delete drafts", "Видалити чернетки"), "destroy", key(keys, "#"))
+			@destroyTool(tr(ctx, "Delete drafts", "Видалити чернетки"), tr(ctx, "Delete the selected drafts for good?", "Видалити вибрані чернетки назавжди?"), keys)
 		default:
 			if p.Mailbox.Role == store.Archive {
 				@tool(ruta.IconInbox, tr(ctx, "Move to Inbox", "Перенести у вхідні"), "inbox", "")

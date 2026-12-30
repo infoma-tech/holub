@@ -32,6 +32,7 @@ type Mailbox struct {
 type Status struct {
 	Messages, Unseen, Deleted uint32
 	Size                      int64
+	Newest                    int64 // id of the message that was added last
 }
 
 // Mailboxes returns all mailboxes, sorted by path.
@@ -103,8 +104,8 @@ func canonicalPath(path string) string {
 func (a *Account) MailboxStatus(ctx context.Context, mailbox int64) (Status, error) {
 	var s Status
 	err := a.db.QueryRowContext(ctx, `SELECT count(*), coalesce(sum(instr(flags, '"\\Seen"') = 0), 0),
-		coalesce(sum(instr(flags, '"\\Deleted"') > 0), 0), coalesce(sum(size), 0)
-		FROM message WHERE mailbox = ?`, mailbox).Scan(&s.Messages, &s.Unseen, &s.Deleted, &s.Size)
+		coalesce(sum(instr(flags, '"\\Deleted"') > 0), 0), coalesce(sum(size), 0), coalesce(max(id), 0)
+		FROM message WHERE mailbox = ?`, mailbox).Scan(&s.Messages, &s.Unseen, &s.Deleted, &s.Size, &s.Newest)
 	return s, err
 }
 

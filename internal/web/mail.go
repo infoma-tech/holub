@@ -370,6 +370,7 @@ type mailProps struct {
 	Unread   bool    // the open thread has mail that is not seen
 	Starred  bool
 	Folders  []mailbox // to move to
+	Status   store.Status
 }
 
 func (r *request) mail() error {
@@ -383,6 +384,9 @@ func (r *request) mail() error {
 	}
 	p := mailProps{view: v}
 	if p.Rows, p.More, err = r.rows(v, hidden); err != nil {
+		return err
+	}
+	if p.Status, err = r.account.MailboxStatus(r.ctx, v.Mailbox.ID); err != nil {
 		return err
 	}
 	title := v.Mailbox.title(r.ctx)
@@ -483,6 +487,17 @@ func (r *request) act() error {
 		}
 		ids[m.Mailbox] = append(ids[m.Mailbox], m.ID)
 	}
+	// The whole mailbox, but without mail that came after the page was shown.
+	all := r.PostForm.Has("all") && v.Search == ""
+	if all {
+		newest, err := strconv.ParseInt(r.PostForm.Get("all"), 10, 64)
+		if err != nil {
+			return errNotFound
+		}
+		if ids, err = r.upTo(v.Mailbox.ID, newest); err != nil {
+			return err
+		}
+	}
 	each := func(f func(mailbox int64, ids []int64) error) error {
 		for mailbox, list := range ids {
 			if err := f(mailbox, list); err != nil {
@@ -518,7 +533,7 @@ func (r *request) act() error {
 	if r.PostForm.Get("open") != "" && len(threads) == 1 {
 		stay = v.open(threads[0])
 	}
-	many := len(threads) > 1
+	many := all || len(threads) > 1
 	switch do {
 	case "read":
 		return r.after(mark(store.AddFlags, `\Seen`), stay, "")
@@ -557,6 +572,21 @@ func (r *request) act() error {
 		}
 	}
 	return errNotFound
+}
+
+// upTo returns the messages of a mailbox that are not newer than one of them.
+func (r *request) upTo(mailbox, newest int64) (map[int64][]int64, error) {
+	list, _, err := r.account.Entries(r.ctx, mailbox)
+	if err != nil {
+		return nil, err
+	}
+	var ids []int64
+	for _, e := range list {
+		if e.ID <= newest {
+			ids = append(ids, e.ID)
+		}
+	}
+	return map[int64][]int64{mailbox: ids}, nil
 }
 
 func (r *request) after(err error, to, message string) error {

@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/infoma-tech/ruta"
 
@@ -198,6 +199,7 @@ templ adminPage(active string) {
 
 type accountsProps struct {
 	Users    []store.User
+	Domains  []string
 	New      string // the account that just got a password
 	Password string
 }
@@ -206,10 +208,18 @@ templ accountsPage(p accountsProps) {
 	@adminPage("accounts") {
 		if p.Password != "" {
 			@ruta.Card(ruta.CardProps{Title: p.New, Description: tr(ctx, "Pass the password on to the owner. It will not be shown again, and they can change it in the settings.", "Передайте пароль власнику. Більше його не буде показано, а змінити його можна в налаштуваннях.")}) {
-				@ruta.CopyField(ruta.CopyFieldProps{FieldProps: ruta.FieldProps{Name: "web-password", Label: tr(ctx, "Password", "Пароль")}, Value: p.Password})
+				@ruta.FormGrid() {
+					@ruta.CopyField(ruta.CopyFieldProps{FieldProps: ruta.FieldProps{Name: "web-user", Label: tr(ctx, "Address", "Адреса")}, Value: p.New})
+					@ruta.CopyField(ruta.CopyFieldProps{FieldProps: ruta.FieldProps{Name: "web-password", Label: tr(ctx, "Password", "Пароль")}, Value: p.Password})
+				}
 			}
 		}
-		@ruta.Card(ruta.CardProps{Title: tr(ctx, "Accounts", "Скриньки"), Flush: true}) {
+		if len(p.Domains) == 0 {
+			@ruta.Callout(ruta.CalloutProps{Tone: ruta.Info}) {
+				<a href="/admin/domains">{ tr(ctx, "Add a domain first", "Спершу додайте домен") }</a>
+			}
+		}
+		@ruta.Card(ruta.CardProps{Title: tr(ctx, "Accounts", "Скриньки"), Flush: true, Actions: newButton(len(p.Domains) > 0, tr(ctx, "New account", "Нова скринька"), "new-account")}) {
 			@ruta.Table(ruta.TableProps{Caption: tr(ctx, "Accounts", "Скриньки"), CaptionHidden: true, Stack: true}) {
 				<thead>
 					<tr>
@@ -236,20 +246,27 @@ templ accountsPage(p accountsProps) {
 								</div>
 							</td>
 							<td>
-								<ul class="plain">
-									for _, a := range u.Addresses[1:] {
-										<li>
-											<span>{ a }</span>
-											<form { post("/admin/aliases/remove")... }>
-												<input type="hidden" name="alias" value={ a }/>
-												@ruta.ConfirmButton(ruta.ConfirmButtonProps{ButtonProps: ruta.ButtonProps{Variant: ruta.Ghost, Size: ruta.Small, Type: ruta.ButtonSubmit},
-													Question: tr(ctx, "Stop accepting mail for ", "Більше не приймати листи на ") + a + "?", ConfirmLabel: tr(ctx, "Remove", "Прибрати")}) {
-													{ tr(ctx, "Remove", "Прибрати") }
-												}
-											</form>
-										</li>
+								<div class="aliases">
+									if len(u.Addresses) > 1 {
+										<ul class="plain">
+											for _, a := range u.Addresses[1:] {
+												<li>
+													<span>{ a }</span>
+													<form { post("/admin/aliases/remove")... }>
+														<input type="hidden" name="alias" value={ a }/>
+														@ruta.ConfirmButton(ruta.ConfirmButtonProps{ButtonProps: ruta.ButtonProps{Variant: ruta.Ghost, Size: ruta.Small, Type: ruta.ButtonSubmit},
+															Question: tr(ctx, "Stop accepting mail for ", "Більше не приймати листи на ") + a + "?", ConfirmLabel: tr(ctx, "Remove", "Прибрати")}) {
+															{ tr(ctx, "Remove", "Прибрати") }
+														}
+													</form>
+												</li>
+											}
+										</ul>
 									}
-								</ul>
+									@ruta.Button(ruta.ButtonProps{Variant: ruta.Ghost, Size: ruta.Small, Icon: ruta.IconPlus, Attrs: ruta.OpenDialog(aliasDialog(u))}) {
+										{ tr(ctx, "Add address", "Додати адресу") }
+									}
+								</div>
 							</td>
 							<td>
 								<form { post("/admin/accounts/reset")... }>
@@ -265,32 +282,67 @@ templ accountsPage(p accountsProps) {
 				</tbody>
 			}
 		}
-		@ruta.Card(ruta.CardProps{Title: tr(ctx, "New account", "Нова скринька")}) {
-			<form { post("/admin/accounts")... }>
-				@ruta.FormGrid() {
-					@ruta.Input(ruta.InputProps{FieldProps: ruta.FieldProps{Name: "address", Label: tr(ctx, "Address", "Адреса"), Required: true}, Type: ruta.InputEmail})
-					@save(tr(ctx, "Create account", "Створити скриньку"))
+		if len(p.Domains) > 0 {
+			@ruta.Dialog(ruta.DialogProps{ID: "new-account", Title: tr(ctx, "New account", "Нова скринька"), Dismiss: ruta.DismissRequest,
+				Description: tr(ctx, "The password is created for you and shown right after.", "Пароль створиться сам, його буде показано одразу після цього.")}) {
+				<form { post("/admin/accounts")... }>
+					@ruta.FormGrid() {
+						@addressFields("address", "account", tr(ctx, "Address", "Адреса"), p.Domains, "")
+						@ruta.Input(ruta.InputProps{FieldProps: ruta.FieldProps{Name: "name", ID: "account-name", Label: tr(ctx, "Name", "Ім'я"),
+							Hint: tr(ctx, "Recipients see it next to the address.", "Одержувачі бачать його поруч з адресою.")}, Autocomplete: ruta.AutocompleteOff})
+						@save(tr(ctx, "Create account", "Створити скриньку"))
+					}
+				</form>
+			}
+			for _, u := range p.Users {
+				@ruta.Dialog(ruta.DialogProps{ID: aliasDialog(u), Title: tr(ctx, "One more address", "Ще одна адреса"), Dismiss: ruta.DismissRequest,
+					Description: tr(ctx, "Mail for it goes to ", "Листи на неї потраплятимуть до ") + u.Address}) {
+					<form { post("/admin/aliases")... }>
+						<input type="hidden" name="address" value={ u.Address }/>
+						@ruta.FormGrid() {
+							@addressFields("alias", aliasDialog(u), tr(ctx, "New address", "Нова адреса"), p.Domains, u.Address)
+							@save(tr(ctx, "Add address", "Додати адресу"))
+						}
+					</form>
 				}
-			</form>
-		}
-		@ruta.Card(ruta.CardProps{Title: tr(ctx, "One more address", "Ще одна адреса"), Description: tr(ctx, "Mail for it goes to an existing account.", "Листи на неї потраплятимуть до наявної скриньки.")}) {
-			<form { post("/admin/aliases")... }>
-				@ruta.FormGrid() {
-					@ruta.Input(ruta.InputProps{FieldProps: ruta.FieldProps{Name: "alias", Label: tr(ctx, "New address", "Нова адреса"), Required: true}, Type: ruta.InputEmail})
-					@ruta.Select(ruta.SelectProps{FieldProps: ruta.FieldProps{Name: "address", ID: "alias-to", Label: tr(ctx, "Account", "Скринька")}, Options: mainAddresses(p.Users)})
-					@save(tr(ctx, "Add address", "Додати адресу"))
-				}
-			</form>
+			}
 		}
 	}
 }
 
-func mainAddresses(users []store.User) []ruta.Option {
-	var list []string
-	for _, u := range users {
-		list = append(list, u.Address)
+func aliasDialog(u store.User) string { return "alias-" + strconv.FormatInt(u.ID, 10) }
+
+// newButton opens a dialog, if there is one to open.
+func newButton(show bool, label, dialog string) templ.Component {
+	if !show {
+		return nil
 	}
-	return options(list)
+	return openButton(label, dialog)
+}
+
+templ openButton(label, dialog string) {
+	@ruta.Button(ruta.ButtonProps{Size: ruta.Small, Icon: ruta.IconPlus, Attrs: ruta.OpenDialog(dialog)}) {
+		{ label }
+	}
+}
+
+// addressFields ask for the part before the @ and the domain. The domain starts
+// as that of a related address.
+templ addressFields(name, id, label string, domains []string, like string) {
+	{{ _, domain, _ := strings.Cut(like, "@") }}
+	@ruta.FieldRow() {
+		@ruta.Input(ruta.InputProps{FieldProps: ruta.FieldProps{Name: name, ID: id + "-local", Label: label, Required: true}, Autocomplete: ruta.AutocompleteOff,
+			Attrs: templ.Attributes{"autocapitalize": "none", "spellcheck": "false"}})
+		@ruta.Select(ruta.SelectProps{FieldProps: ruta.FieldProps{Name: "domain", ID: id + "-domain", Label: tr(ctx, "Domain", "Домен")}, Value: domain, Options: domainOptions(domains)})
+	}
+}
+
+func domainOptions(domains []string) []ruta.Option {
+	var out []ruta.Option
+	for _, d := range domains {
+		out = append(out, ruta.Option{Value: d, Label: "@" + d})
+	}
+	return out
 }
 
 type domainsProps struct {
@@ -302,7 +354,10 @@ type domainsProps struct {
 
 templ domainsPage(p domainsProps) {
 	@adminPage("domains") {
-		if len(p.Domains) > 1 {
+		@ruta.Card(ruta.CardProps{Title: tr(ctx, "Domains", "Домени"), Actions: openButton(tr(ctx, "New domain", "Новий домен"), "new-domain")}) {
+			if len(p.Domains) == 0 {
+				<p class="muted">{ tr(ctx, "Holub accepts mail only for domains in this list.", "Holub приймає пошту лише для доменів із цього списку.") }</p>
+			}
 			<ul class="plain">
 				for _, d := range p.Domains {
 					<li>
@@ -322,10 +377,12 @@ templ domainsPage(p domainsProps) {
 				@records(p.Records.Server, p.Records.Mail, p.Records.Discovery)
 			}
 		}
-		@ruta.Card(ruta.CardProps{Title: tr(ctx, "New domain", "Новий домен")}) {
+		@ruta.Dialog(ruta.DialogProps{ID: "new-domain", Title: tr(ctx, "New domain", "Новий домен"), Size: ruta.Small, Dismiss: ruta.DismissRequest,
+			Description: tr(ctx, "The next page shows the DNS records to publish.", "Далі буде показано записи DNS, які треба опублікувати.")}) {
 			<form { post("/admin/domains")... }>
 				@ruta.FormGrid() {
-					@ruta.Input(ruta.InputProps{FieldProps: ruta.FieldProps{Name: "domain", Label: tr(ctx, "Domain", "Домен"), Required: true}, Placeholder: "example.org"})
+					@ruta.Input(ruta.InputProps{FieldProps: ruta.FieldProps{Name: "domain", Label: tr(ctx, "Domain", "Домен"), Required: true}, Placeholder: "example.org",
+						Attrs: templ.Attributes{"autocapitalize": "none", "spellcheck": "false"}})
 					@save(tr(ctx, "Add domain", "Додати домен"))
 				}
 			</form>
@@ -348,7 +405,13 @@ templ records(groups ...[]discovery.Record) {
 					<tr>
 						<td class="code">{ r.Name }</td>
 						<td>{ r.Type }</td>
-						<td class="code">{ r.Value }</td>
+						<td>
+							<div class="record">
+								<span class="code">{ r.Value }</span>
+								@ruta.IconButton(ruta.IconButtonProps{Icon: ruta.IconCopy, Size: ruta.Small, Label: tr(ctx, "Copy the value of ", "Скопіювати значення ") + r.Name,
+									Attrs: templ.Attributes{"data-copy": r.Value, "data-copied": tr(ctx, "Copied", "Скопійовано"), "data-not-copied": tr(ctx, "The browser did not allow copying.", "Браузер не дозволив скопіювати.")}})
+							</div>
+						</td>
 					</tr>
 				}
 			}

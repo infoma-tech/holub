@@ -2,6 +2,7 @@ package web
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -108,15 +109,31 @@ func (r *request) folders() error {
 }
 
 func (r *request) addFolder() error {
-	const here = "/settings/folders"
-	err := r.account.CreateMailbox(r.ctx, strings.TrimSpace(r.PostFormValue("name")))
+	return r.createFolder(strings.TrimSpace(r.PostFormValue("name")), "/settings/folders", func(store.Mailbox) string { return "/settings/folders" })
+}
+
+// newFolder creates a folder from any page and opens it.
+func (r *request) newFolder() error {
+	path := strings.TrimSpace(r.PostFormValue("name"))
+	if in := r.PostFormValue("in"); in != "" {
+		path = in + "/" + path
+	}
+	return r.createFolder(path, "/", func(m store.Mailbox) string { return fmt.Sprintf("/mail/%d", m.ID) })
+}
+
+func (r *request) createFolder(path, here string, next func(store.Mailbox) string) error {
+	err := r.account.CreateMailbox(r.ctx, path)
 	switch {
 	case errors.Is(err, store.ErrExists):
 		return r.refuse(here, tr(r.ctx, "There is a folder with this name already.", "Папка з такою назвою вже є."))
 	case errors.Is(err, store.ErrBadName):
 		return r.refuse(here, tr(r.ctx, "A folder cannot have this name.", "Така назва папки не підходить."))
 	}
-	return r.after(err, here, tr(r.ctx, "Folder created", "Папку створено"))
+	if err != nil {
+		return err
+	}
+	m, err := r.account.Mailbox(r.ctx, path)
+	return r.after(err, next(m), tr(r.ctx, "Folder created", "Папку створено"))
 }
 
 func (r *request) removeFolder() error {
@@ -135,7 +152,11 @@ func (r *request) showAccounts(address, password string) error {
 	if err != nil {
 		return err
 	}
-	return r.page(tr(r.ctx, "Accounts", "Скриньки"), accountsPage(accountsProps{Users: list, New: address, Password: password}))
+	domains, err := r.h.Store.Domains(r.ctx)
+	if err != nil {
+		return err
+	}
+	return r.page(tr(r.ctx, "Accounts", "Скриньки"), accountsPage(accountsProps{Users: list, Domains: domains, New: address, Password: password}))
 }
 
 // explain turns what is wrong with an address or a domain into words.
@@ -153,13 +174,31 @@ func (r *request) explain(err error) (string, bool) {
 	return "", false
 }
 
+// addressField returns an address whose domain may be in a field of its own.
+func (r *request) addressField(name string) string {
+	addr := strings.TrimSpace(r.PostFormValue(name))
+	if domain := r.PostFormValue("domain"); domain != "" && !strings.Contains(addr, "@") {
+		addr += "@" + domain
+	}
+	return addr
+}
+
 func (r *request) addAccount() error {
-	addr := strings.TrimSpace(r.PostFormValue("address"))
+	addr := r.addressField("address")
 	if err := r.h.Store.AddAccount(r.ctx, addr); err != nil {
 		if text, ok := r.explain(err); ok {
 			return r.refuse("/admin", text)
 		}
 		return err
+	}
+	if name := strings.Join(strings.Fields(r.PostFormValue("name")), " "); name != "" {
+		id, err := r.h.Store.Lookup(r.ctx, addr)
+		if err != nil {
+			return err
+		}
+		if err := r.h.Store.SetProfile(r.ctx, id, name, ""); err != nil {
+			return err
+		}
 	}
 	return r.resetPassword(addr)
 }
@@ -178,7 +217,7 @@ func (r *request) resetPassword(addr string) error {
 }
 
 func (r *request) addAlias() error {
-	err := r.h.Store.AddAlias(r.ctx, strings.TrimSpace(r.PostFormValue("alias")), r.PostFormValue("address"))
+	err := r.h.Store.AddAlias(r.ctx, r.addressField("alias"), r.PostFormValue("address"))
 	if text, ok := r.explain(err); ok {
 		return r.refuse("/admin", text)
 	}

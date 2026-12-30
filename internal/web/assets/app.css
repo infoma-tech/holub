@@ -3,16 +3,34 @@
 .muted, small { color: var(--r-fg-muted); }
 td.code:first-child { min-width: 17rem; }
 .code { font-family: var(--r-font-mono); font-size: var(--r-text-sm); overflow-wrap: anywhere; }
-.r-sidebar-foot .r-btn { width: 100%; justify-content: flex-start; overflow: hidden; }
+/* The mailboxes of the server stay in place, and the folders under them scroll. */
+.r-sidebar > .r-nav { flex: none; }
+.r-sidebar-foot { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 0; border: 0; }
+.folders ul ul { margin-top: .125rem; padding-inline-start: var(--r-space-4); }
+.folders-head { display: flex; align-items: center; justify-content: space-between; }
+.folders-head .r-nav-title { padding-block: 0; }
+.folders .r-nav-item > span:first-of-type { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.user-menu { padding: var(--r-space-3); border-top: 1px solid var(--r-border); }
+.user-menu .r-btn { width: 100%; justify-content: flex-start; overflow: hidden; }
+.aliases { display: grid; gap: var(--r-space-1); justify-items: start; }
+.aliases .plain { width: 100%; }
+.aliases > .r-btn { margin-inline-start: calc(-1 * var(--r-space-3)); }
+.record { display: flex; align-items: center; justify-content: space-between; gap: var(--r-space-3); }
 
 /* Short forms in wide cards: buttons stay next to the fields they belong to. */
-.r-form-grid > .r-form-actions { justify-content: flex-start; }
+.r-card .r-form-grid > .r-form-actions { justify-content: flex-start; }
 .r-table-wrap + p { margin-top: var(--r-space-4); }
 
 .plain { list-style: none; padding: 0; display: grid; gap: var(--r-space-2); max-width: var(--r-form-width); }
 .plain li { display: flex; align-items: center; justify-content: space-between; gap: var(--r-space-3); }
 .plain + form { margin-top: var(--r-space-5); }
 
+.r-split-list .r-pane-head > .r-check { flex: none; gap: 0; padding-inline-end: var(--r-space-3); }
+.r-split-list .r-pane-selection { display: none; }
+form:has(.r-list-row > .r-check :checked) .r-pane-selection { display: flex; }
+form:has(.r-list-row > .r-check :checked) .empty-all { display: none; }
+.all-selected { display: none; padding: var(--r-space-2) var(--r-space-4); background: var(--r-brand-soft); color: var(--r-brand-text); font-size: var(--r-text-sm); }
+form:has(#select-all:checked) .all-selected { display: block; }
 .list-more { padding: var(--r-space-3); text-align: center; }
 
 /* Mail */

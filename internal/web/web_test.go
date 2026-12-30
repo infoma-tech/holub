@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"crypto/tls"
+	"fmt"
 	"io"
 	"log/slog"
 	"mime/multipart"
@@ -451,6 +452,57 @@ func TestAdmin(t *testing.T) {
 	f.post("/admin/aliases", url.Values{"alias": {"info@example.com"}, "address": {"new@example.com"}})
 	if _, err := f.store.Lookup(t.Context(), "info@example.com"); err != nil {
 		t.Error(err)
+	}
+
+	// The dialogs send the domain in a field of its own.
+	_, page = f.post("/admin/accounts", url.Values{"address": {"carl"}, "domain": {"example.com"}, "name": {"Carl  C"}})
+	contains(t, page, `value="carl@example.com"`, "Carl C")
+	f.post("/admin/aliases", url.Values{"alias": {"help"}, "domain": {"example.org"}, "address": {"carl@example.com"}})
+	if _, err := f.store.Lookup(t.Context(), "help@example.org"); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestFolders(t *testing.T) {
+	f := setup(t)
+	r, _ := f.post("/folders", url.Values{"name": {"Work"}})
+	if !strings.HasPrefix(r.Request.URL.Path, "/mail/") {
+		t.Errorf("a new folder leads to %s", r.Request.URL)
+	}
+	_, page := f.post("/folders", url.Values{"name": {"Bills"}, "in": {"Work"}})
+	contains(t, page, "<span>Work</span>", "<span>Bills</span>", `value="Work/Bills"`)
+	if _, err := f.account("ann@example.org").Mailbox(t.Context(), "Work/Bills"); err != nil {
+		t.Error(err)
+	}
+	_, page = f.post("/folders", url.Values{"name": {"Bills"}, "in": {"Work"}})
+	contains(t, page, `data-tone="danger"`)
+	_, page = f.post("/folders", url.Values{"name": {"News"}, "in": {"INBOX"}})
+	contains(t, page, "<span>Inbox / News</span>")
+}
+
+func TestWholeMailbox(t *testing.T) {
+	f := setup(t)
+	var last store.Message
+	for i := range 3 {
+		last = f.deliver("From: bob@b.example", fmt.Sprintf("Subject: s%d", i), "", "x")
+	}
+	_, page := f.get("/mail/1")
+	contains(t, page, `name="all"`, `value="`+num(last.ID)+`"`)
+	late := f.deliver("From: bob@b.example", "Subject: late", "", "x")
+	if r, _ := f.post("/mail/1", url.Values{"do": {"trash"}, "all": {"x"}}); r.StatusCode != http.StatusNotFound {
+		t.Errorf("a bad id: %s", r.Status)
+	}
+	f.post("/mail/1", url.Values{"do": {"trash"}, "all": {num(last.ID)}})
+	if inbox := f.messages("ann@example.org", store.Inbox); len(inbox) != 1 || inbox[0].ID != late.ID {
+		t.Errorf("inbox: %+v", inbox)
+	}
+	trash := f.messages("ann@example.org", store.Trash)
+	if len(trash) != 3 {
+		t.Fatalf("trash: %+v", trash)
+	}
+	f.post("/mail/"+num(trash[0].Mailbox)+"/empty", nil)
+	if left := f.messages("ann@example.org", store.Trash); len(left) != 0 {
+		t.Errorf("left in trash: %+v", left)
 	}
 }
 

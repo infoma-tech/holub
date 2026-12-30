@@ -9,6 +9,35 @@ const app = () => document.getElementById('app');
 // The server formats dates and needs to know where the user is.
 document.cookie = `holub-zone=${Intl.DateTimeFormat().resolvedOptions().timeZone}; path=/; max-age=31536000; samesite=lax`;
 
+/* ── Selecting everything ── */
+
+/** @returns {HTMLInputElement | null} */
+const all = () => document.querySelector('#select-all');
+/** @returns {HTMLInputElement[]} */
+const picks = () => [...document.querySelectorAll('.r-list-row input[type=checkbox]')].filter((el) => el instanceof HTMLInputElement);
+let wholeOf = ''; // the page and its newest message when everything was ticked
+
+const whole = () => `${location.pathname.split('/')[2]} ${all()?.value}`;
+
+document.addEventListener('change', (e) => {
+	const box = all();
+	if (!box) return;
+	if (e.target === box) {
+		for (const pick of picks()) pick.checked = box.checked;
+		wholeOf = whole();
+	} else if (e.target instanceof Element && e.target.closest('.r-list-row')) {
+		box.checked = false;
+	}
+});
+
+/** After new mail or an action, everything is no longer what the user ticked. */
+function keepAll() {
+	const box = all();
+	if (!box?.checked) return;
+	if (whole() === wholeOf) for (const pick of picks()) pick.checked = true;
+	else box.checked = false;
+}
+
 /* ── Pages ── */
 
 let loading = false;
@@ -31,6 +60,7 @@ function arrived() {
 		history.pushState(null, '', url);
 		if (!root.querySelector('[data-focus]')) root.querySelector('main')?.focus({ preventScroll: true });
 	}
+	keepAll();
 	document.title = root.dataset.title ?? '';
 	if (root.dataset.flash) {
 		document.dispatchEvent(new CustomEvent('ruta:toast', { detail: { tone: root.dataset.tone, message: root.dataset.flash } }));
@@ -41,7 +71,7 @@ function arrived() {
 /** Shows new mail, unless the page is busy or holds what the user typed. */
 function refresh() {
 	const root = app();
-	if (!root || loading || root.dataset.still !== undefined) return;
+	if (!root || loading || root.dataset.still !== undefined || document.querySelector('dialog[open]')) return;
 	const newLog = root.dataset.log !== undefined && logged > Number(root.dataset.log);
 	if (state <= Number(root.dataset.state) && !newLog) return;
 	// A field that is being filled in would lose its text.
@@ -99,6 +129,24 @@ if (app()) {
 	events.addEventListener('log', (e) => { logged = Number(e.data); refresh(); });
 	document.addEventListener('focusout', () => setTimeout(refresh));
 }
+
+// A dialog has done its part once its form is sent; the answer replaces the page.
+document.addEventListener('submit', (e) => {
+	if (e.target instanceof HTMLFormElement && !e.defaultPrevented) e.target.closest('dialog')?.close();
+}, true);
+
+document.addEventListener('click', async (e) => {
+	const button = e.target instanceof Element ? e.target.closest('[data-copy]') : null;
+	if (!(button instanceof HTMLElement)) return;
+	let tone = 'success', message = button.dataset.copied;
+	try {
+		await navigator.clipboard.writeText(button.dataset.copy ?? '');
+	} catch {
+		tone = 'danger';
+		message = button.dataset.notCopied;
+	}
+	document.dispatchEvent(new CustomEvent('ruta:toast', { detail: { tone, message } }));
+});
 
 /* ── Keys ── */
 

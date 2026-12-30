@@ -117,6 +117,7 @@ func (h *Handler) routes() http.Handler {
 	user("GET /settings/folders", (*request).folders)
 	user("POST /settings/folders", (*request).addFolder)
 	user("POST /settings/folders/remove", (*request).removeFolder)
+	user("POST /folders", (*request).newFolder)
 
 	admin := func(pattern string, serve func(*request) error) {
 		user(pattern, func(r *request) error {
