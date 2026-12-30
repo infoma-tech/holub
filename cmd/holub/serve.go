@@ -15,6 +15,7 @@ import (
 
 	"github.com/infoma-tech/holub/internal/config"
 	"github.com/infoma-tech/holub/internal/imap"
+	"github.com/infoma-tech/holub/internal/journal"
 	"github.com/infoma-tech/holub/internal/outbound"
 	"github.com/infoma-tech/holub/internal/smtp"
 	"github.com/infoma-tech/holub/internal/store"
@@ -40,7 +41,8 @@ type service struct {
 }
 
 func serve(ctx context.Context, c config.Config, st *store.Store) error {
-	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	recent := journal.New()
+	log := slog.New(recent.Handler(slog.NewJSONHandler(os.Stderr, nil)))
 
 	// Messages cut off by a crash were never acknowledged, so start empty.
 	temp := filepath.Join(c.DataDir, "tmp")
@@ -55,7 +57,7 @@ func serve(ctx context.Context, c config.Config, st *store.Store) error {
 	queue := outbound.NewQueue(st, log, outbound.NewSender(c.Hostname, st, resolver, log))
 	inbound := &smtp.Inbound{Hostname: c.Hostname, Store: st, Resolver: resolver, Log: log, TempDir: temp}
 	submission := &smtp.Submission{Hostname: c.Hostname, Store: st, Log: log, TempDir: temp, Queued: queue.Wake}
-	pages := (&web.Handler{Config: c, Store: st, Log: log, Submission: submission}).Server()
+	pages := (&web.Handler{Config: c, Store: st, Log: log, Journal: recent, Submission: submission}).Server()
 	// Every open page keeps a connection, like a mail program.
 	services := []service{{name: "http", addr: c.HTTP.Listen, limit: maxClients, serve: pages.Serve, stop: pages.Shutdown}}
 

@@ -46,7 +46,13 @@ templ composePage(title string, d draft) {
 			@ruta.Input(ruta.InputProps{FieldProps: ruta.FieldProps{Name: "subject", Label: tr(ctx, "Subject", "Тема")}, Value: d.Subject})
 			// HTML drops the first line break of a text area, so there is one more.
 			@ruta.TextArea(ruta.TextAreaProps{FieldProps: ruta.FieldProps{Name: "text", Label: tr(ctx, "Message", "Лист")}, Value: "\n" + d.Text, Rows: 14})
-			@draftFiles(d.Files, "")
+			@draftFiles(d.Files)
+			// Apart from the list, which every save replaces: a choice in the
+			// browser's dialog would be lost with its field.
+			<div class="draft-line">
+				@ruta.FileInput(ruta.FileInputProps{FieldProps: ruta.FieldProps{Name: "file", Label: tr(ctx, "Attach files", "Додати файли")}, Multiple: true, Variant: ruta.FileButton})
+				@draftSaved("")
+			</div>
 			<div class="compose-actions">
 				@ruta.Button(ruta.ButtonProps{Variant: ruta.Primary, Icon: ruta.IconSend, Type: ruta.ButtonSubmit}) {
 					{ tr(ctx, "Send", "Надіслати") }
@@ -88,14 +94,19 @@ func kept(files []file) []ruta.FileItem {
 	return out
 }
 
-// draftFiles is what every save replaces: the files that are stored by now, and
-// an empty field for more.
-templ draftFiles(files []file, saved string) {
+// draftAnswer is what every save replaces.
+templ draftAnswer(files []file, saved string) {
+	@draftFiles(files)
+	@draftSaved(saved)
+}
+
+templ draftSaved(text string) {
+	<span id="draft-saved" class="muted" role="status">{ text }</span>
+}
+
+// draftFiles shows the files that are stored by now.
+templ draftFiles(files []file) {
 	<div id="draft-files">
 		@ruta.FileList(ruta.FileListProps{Items: kept(files)})
-		<div class="draft-line">
-			@ruta.FileInput(ruta.FileInputProps{FieldProps: ruta.FieldProps{Name: "file", Label: tr(ctx, "Attach files", "Додати файли")}, Multiple: true, Variant: ruta.FileButton})
-			<span class="muted" role="status">{ saved }</span>
-		</div>
 	</div>
 }

@@ -209,12 +209,15 @@ func (r *request) addDomain() error {
 	return r.after(err, "/admin/domains/"+domain, tr(r.ctx, "Domain added. Now publish its DNS records.", "Домен додано. Тепер опублікуйте його записи DNS."))
 }
 
-// queue lists the mail of all accounts that is not delivered yet.
+// queue lists the mail of all accounts that is not delivered yet, and what the
+// server did last.
 func (r *request) queue() error {
 	ids, err := r.h.Store.AccountIDs(r.ctx)
 	if err != nil {
 		return err
 	}
+	lines, count := r.h.Journal.Lines() // before the queue, so that no change is missed
+	r.log = &count
 	var all []store.Outgoing
 	for _, id := range ids {
 		account, release, err := r.h.Store.Account(r.ctx, id)
@@ -228,5 +231,5 @@ func (r *request) queue() error {
 		}
 		all = append(all, list...)
 	}
-	return r.page(tr(r.ctx, "Queue", "Черга"), queuePage(all))
+	return r.page(tr(r.ctx, "Queue and log", "Черга й журнал"), queuePage(all, lines))
 }

@@ -13,6 +13,7 @@ document.cookie = `holub-zone=${Intl.DateTimeFormat().resolvedOptions().timeZone
 
 let loading = false;
 let state = 0; // the newest that the server told of
+let logged = 0; // lines in the log, for administrators
 
 /** @param {string} url */
 function go(url) {
@@ -40,7 +41,9 @@ function arrived() {
 /** Shows new mail, unless the page is busy or holds what the user typed. */
 function refresh() {
 	const root = app();
-	if (!root || loading || root.dataset.still !== undefined || state <= Number(root.dataset.state)) return;
+	if (!root || loading || root.dataset.still !== undefined) return;
+	const newLog = root.dataset.log !== undefined && logged > Number(root.dataset.log);
+	if (state <= Number(root.dataset.state) && !newLog) return;
 	// A field that is being filled in would lose its text.
 	const field = document.activeElement;
 	if (field?.closest('main') && field.matches('input:not([type=checkbox]), textarea, select')) return;
@@ -93,6 +96,7 @@ if (app()) {
 	arrived();
 	const events = new EventSource('/events');
 	events.onmessage = (e) => { state = Number(e.data); refresh(); };
+	events.addEventListener('log', (e) => { logged = Number(e.data); refresh(); });
 	document.addEventListener('focusout', () => setTimeout(refresh));
 }
 
@@ -169,6 +173,8 @@ document.addEventListener('click', (e) => {
 let timer = 0;
 let saving = false;
 let changed = false;
+/** @type {File[]} what the save under way takes along */
+let uploading = [];
 /** @type {HTMLFormElement | undefined} what to submit once the draft is saved */
 let waiting;
 
@@ -177,13 +183,22 @@ function save() {
 	if (!form || saving || !changed) return;
 	changed = false;
 	saving = true;
+	uploading = chosen();
 	form.dispatchEvent(new CustomEvent('save'));
-	// The answer replaces the list of files, so a choice made until then would
+	// The answer replaces the list of files, so a removal made until then would
 	// be lost.
 	document.getElementById('draft-files')?.setAttribute('inert', '');
 }
 
+/** @returns {HTMLInputElement | null} */
+const picker = () => document.querySelector('#compose input[type=file]');
+const chosen = () => [...picker()?.files ?? []];
+
 function saved() {
+	// The files are in the list now. A choice made meanwhile stays for the next save.
+	const field = picker();
+	const files = chosen();
+	if (field && files.length === uploading.length && files.every((f, i) => f === uploading[i])) field.value = '';
 	settle();
 	const form = waiting;
 	waiting = undefined;
@@ -230,6 +245,7 @@ document.addEventListener('submit', (e) => {
 	}
 	clearTimeout(timer);
 	changed = false;
+	uploading = []; // if the server refuses, the files stay chosen
 	e.target.querySelector('.compose-actions [type=submit]')?.setAttribute('aria-busy', 'true');
 }, true);
 

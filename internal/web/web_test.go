@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/infoma-tech/holub/internal/config"
+	"github.com/infoma-tech/holub/internal/journal"
 	"github.com/infoma-tech/holub/internal/message"
 	"github.com/infoma-tech/holub/internal/smtp"
 	"github.com/infoma-tech/holub/internal/store"
@@ -51,8 +52,9 @@ func setup(t *testing.T) fixture {
 	must(t, st.AddAlias(ctx, "sales@example.org", "ann@example.org"))
 	must(t, st.SetAdmin(ctx, "ann@example.org", true))
 
-	log := slog.New(slog.NewTextHandler(t.Output(), nil))
-	h := &Handler{Config: config.Config{Hostname: "mx.example.org"}, Store: st, Log: log,
+	recent := journal.New()
+	log := slog.New(recent.Handler(slog.NewTextHandler(t.Output(), nil)))
+	h := &Handler{Config: config.Config{Hostname: "mx.example.org"}, Store: st, Log: log, Journal: recent,
 		Submission: &smtp.Submission{Hostname: "mx.example.org", Store: st, Log: log, TempDir: t.TempDir(), Queued: func(int64) {}}}
 	server := httptest.NewUnstartedServer(nil)
 	server.Config = h.Server()
@@ -157,6 +159,11 @@ func TestAccess(t *testing.T) {
 	if r, _ := f.answer(nobody.Do(request)); r.StatusCode != http.StatusUnauthorized {
 		t.Errorf("open page without a login: %s", r.Status)
 	}
+
+	_, page := f.get("/compose?to=ben%40example.org&datastar=%7B%7D")
+	contains(t, page, `data-page-url="/compose?to=ben%40example.org"`)
+	_, page = f.get("/compose?datastar=%7B%7D")
+	contains(t, page, `data-page-url="/compose"`)
 
 	if r, _ := f.get("/admin"); r.StatusCode != http.StatusOK {
 		t.Errorf("admin: %s", r.Status)
@@ -381,6 +388,8 @@ func TestComposeAndSend(t *testing.T) {
 	if len(out) != 2 || out[0].Sender != "sales@example.org" {
 		t.Errorf("queue: %+v", out)
 	}
+	_, page = f.get("/admin/queue")
+	contains(t, page, "hidden@elsewhere.example", "message submitted", "from=sales@example.org", "data-log=")
 	blob, err := f.account("ann@example.org").OpenBlob(sent[0].Blob)
 	must(t, err)
 	defer func() { _ = blob.Close() }()
@@ -449,14 +458,25 @@ func TestEvents(t *testing.T) {
 	must(t, err)
 	defer func() { _ = r.Body.Close() }()
 	b := make([]byte, 100)
-	read := func() string {
+	read := func(r *http.Response) string {
 		n, err := r.Body.Read(b)
 		must(t, err)
 		return string(b[:n])
 	}
-	before := read()
+	before := read(r)
 	f.deliver("From: bob@b.example", "Subject: x", "", "x")
-	if after := read(); after == before || !strings.HasPrefix(after, "data: ") {
+	if after := read(r); after == before || !strings.HasPrefix(after, "data: ") {
 		t.Errorf("%q after %q", after, before)
+	}
+
+	f.post("/login", url.Values{"address": {"ann@example.org"}, "password": {"wrong"}})
+	contains(t, read(r), "event: log\ndata: 1\n")
+
+	ben := f.login("ben@example.org")
+	r2, err := ben.Get(f.url + "/events")
+	must(t, err)
+	defer func() { _ = r2.Body.Close() }()
+	if text := read(r2); !strings.HasPrefix(text, "data: ") || strings.Contains(text, "log") {
+		t.Errorf("a user gets %q", text)
 	}
 }

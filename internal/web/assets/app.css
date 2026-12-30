@@ -36,12 +36,15 @@ td.code:first-child { min-width: 17rem; }
 
 .compose { max-width: 52rem; }
 #compose { display: grid; gap: var(--r-space-4); }
-#compose .r-files { padding-bottom: var(--r-space-3); }
+#draft-files:empty { display: none; }
 #compose-problem:empty { display: none; }
 #compose textarea { min-height: 18rem; }
 .more-recipients > .r-field { margin-top: var(--r-space-3); }
 .more-recipients summary { width: fit-content; color: var(--r-fg-muted); cursor: pointer; }
 .draft-line, .compose-actions { display: flex; align-items: center; gap: var(--r-space-3); }
+
+.log-time { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.log-details { color: var(--r-fg-muted); overflow-wrap: anywhere; }
 
 @media (max-width: 40rem) {
 	.message > summary { flex-wrap: wrap; }

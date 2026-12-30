@@ -17,7 +17,9 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +31,7 @@ import (
 	"github.com/infoma-tech/holub/internal/config"
 	"github.com/infoma-tech/holub/internal/discovery"
 	"github.com/infoma-tech/holub/internal/jmap"
+	"github.com/infoma-tech/holub/internal/journal"
 	"github.com/infoma-tech/holub/internal/smtp"
 	"github.com/infoma-tech/holub/internal/store"
 )
@@ -50,6 +53,7 @@ type Handler struct {
 	Config     config.Config
 	Store      *store.Store
 	Log        *slog.Logger
+	Journal    *journal.Journal // what administrators see of the log
 	Submission *smtp.Submission
 
 	logins chan struct{}
@@ -177,6 +181,7 @@ type request struct {
 
 	at    string // the URL to show, if it is not that of the request
 	still bool   // the page must not be loaded again when something changes
+	log   *int64 // the count of log lines on the page, if it shows the log
 }
 
 var errNotFound = errors.New("not found")
@@ -237,10 +242,19 @@ func render(ctx context.Context, w http.ResponseWriter, status int, c templ.Comp
 	return nil
 }
 
+// pageURL is the address without the parameter that Datastar adds to requests.
+func pageURL(u *url.URL) string {
+	params := slices.DeleteFunc(strings.Split(u.RawQuery, "&"), func(p string) bool { return p == "" || strings.HasPrefix(p, "datastar=") })
+	if len(params) == 0 {
+		return u.EscapedPath()
+	}
+	return u.EscapedPath() + "?" + strings.Join(params, "&")
+}
+
 // page shows a page of the interface: the whole document, or for an open page
 // only the application in it.
 func (r *request) page(title string, content templ.Component) error {
-	p := pageProps{Title: title, URL: r.URL.RequestURI(), User: r.user, Still: r.still}
+	p := pageProps{Title: title, URL: pageURL(r.URL), User: r.user, Still: r.still, Log: r.log}
 	if r.at != "" {
 		p.URL = r.at
 	}
@@ -305,10 +319,17 @@ func decodeFlash(s string) flash {
 	return flash{tone, message}
 }
 
-// events tells the open page about every change to the account.
+// events tells the open page about every change to the account, and
+// administrators also about new lines in the log.
 func (r *request) events() error {
 	changed, stop := r.account.Watch()
 	defer stop()
+	var logged <-chan struct{} // stays silent for everybody else
+	if r.user.Admin {
+		var stop func()
+		logged, stop = r.h.Journal.Watch()
+		defer stop()
+	}
 	control := http.NewResponseController(r.w)
 	r.w.Header().Set("Content-Type", "text/event-stream")
 	r.w.Header().Set("X-Accel-Buffering", "no") // nginx would hold the events back
@@ -324,6 +345,11 @@ func (r *request) events() error {
 		if _, err := fmt.Fprintf(r.w, "data: %d\n\n", state); err != nil {
 			return nil
 		}
+		if r.user.Admin {
+			if _, err := fmt.Fprintf(r.w, "event: log\ndata: %d\n\n", r.h.Journal.Count()); err != nil {
+				return nil
+			}
+		}
 		if err := control.Flush(); err != nil {
 			return nil
 		}
@@ -335,12 +361,19 @@ func (r *request) events() error {
 			case <-r.Context().Done():
 				return nil
 			}
+		case <-logged:
+			// The queue changes right after the line about it.
+			select {
+			case <-time.After(300 * time.Millisecond):
+			case <-r.Context().Done():
+				return nil
+			}
 		case <-tick.C:
 			// The session may have ended meanwhile.
 			if c, err := r.Cookie(sessionCookie); err != nil {
 				return nil
-			} else if _, err := r.h.Store.Session(r.ctx, c.Value); err != nil {
-				return nil
+			} else if user, err := r.h.Store.Session(r.ctx, c.Value); err != nil || user.Admin != r.user.Admin {
+				return nil // the page connects again
 			}
 		case <-r.Context().Done():
 			return nil

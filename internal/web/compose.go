@@ -416,7 +416,7 @@ func (r *request) saveDraft() error {
 		stored = append(stored, file{p, id, true})
 	}
 	r.w.Header().Set("Datastar-Mode", "replace")
-	return render(r.ctx, r.w, http.StatusOK, draftFiles(stored, tr(r.ctx, "Saved at ", "Збережено о ")+local(r.ctx, time.Now()).Format("15:04")))
+	return render(r.ctx, r.w, http.StatusOK, draftAnswer(stored, tr(r.ctx, "Saved at ", "Збережено о ")+local(r.ctx, time.Now()).Format("15:04")))
 }
 
 func (r *request) discardDraft() error {

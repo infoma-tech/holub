@@ -2,12 +2,14 @@ package web
 
 import (
 	"context"
+	"log/slog"
 	"net/url"
 	"strconv"
 
 	"github.com/infoma-tech/ruta"
 
 	"github.com/infoma-tech/holub/internal/discovery"
+	"github.com/infoma-tech/holub/internal/journal"
 	"github.com/infoma-tech/holub/internal/store"
 )
 
@@ -163,7 +165,7 @@ func adminTabs(ctx context.Context, active string) []ruta.NavItem {
 	return []ruta.NavItem{
 		{Label: tr(ctx, "Accounts", "Скриньки"), Href: "/admin", Icon: ruta.IconUsers, Active: active == "accounts"},
 		{Label: tr(ctx, "Domains", "Домени"), Href: "/admin/domains", Icon: ruta.IconGlobe, Active: active == "domains"},
-		{Label: tr(ctx, "Queue", "Черга"), Href: "/admin/queue", Icon: ruta.IconHistory, Active: active == "queue"},
+		{Label: tr(ctx, "Queue and log", "Черга й журнал"), Href: "/admin/queue", Icon: ruta.IconHistory, Active: active == "queue"},
 	}
 }
 
@@ -284,7 +286,8 @@ templ domainsPage(p domainsProps) {
 			<ul class="plain">
 				for _, d := range p.Domains {
 					<li>
-						<a href={ templ.SafeURL("/admin/domains/" + d) }
+						<a
+							href={ templ.SafeURL("/admin/domains/" + d) }
 							if d == p.Open {
 								aria-current="page"
 							}
@@ -333,10 +336,50 @@ templ records(groups ...[]discovery.Record) {
 	}
 }
 
-templ queuePage(list []store.Outgoing) {
+func levelBadge(ctx context.Context, level slog.Level) (string, ruta.Tone) {
+	switch {
+	case level >= slog.LevelError:
+		return tr(ctx, "Error", "Помилка"), ruta.Danger
+	case level >= slog.LevelWarn:
+		return tr(ctx, "Warning", "Увага"), ruta.Warning
+	}
+	return "", ""
+}
+
+templ logCard(lines []journal.Line) {
+	@ruta.Card(ruta.CardProps{Title: tr(ctx, "Log since the last start", "Журнал від останнього запуску"), Flush: true}) {
+		@ruta.Table(ruta.TableProps{Caption: tr(ctx, "Log, newest first", "Журнал, новіше вгорі"), CaptionHidden: true, Stack: true}) {
+			<thead>
+				<tr>
+					<th scope="col">{ tr(ctx, "Time", "Час") }</th>
+					<th scope="col">{ tr(ctx, "Event", "Подія") }</th>
+					<th scope="col">{ tr(ctx, "Details", "Подробиці") }</th>
+				</tr>
+			</thead>
+			<tbody>
+				for _, l := range lines {
+					<tr>
+						<td class="log-time">{ local(ctx, l.Time).Format("02.01 15:04:05") }</td>
+						<td>
+							{ l.Message }
+							if label, tone := levelBadge(ctx, l.Level); label != "" {
+								@ruta.Badge(ruta.BadgeProps{Tone: tone}) {
+									{ label }
+								}
+							}
+						</td>
+						<td class="log-details">{ l.Details }</td>
+					</tr>
+				}
+			</tbody>
+		}
+	}
+}
+
+templ queuePage(list []store.Outgoing, lines []journal.Line) {
 	@adminPage("queue") {
 		if len(list) == 0 {
-			@ruta.EmptyState(ruta.EmptyStateProps{Icon: ruta.IconCircleCheck, Title: tr(ctx, "Everything is delivered", "Усе доставлено")})
+			@ruta.EmptyState(ruta.EmptyStateProps{Compact: true, Title: tr(ctx, "Nothing is waiting", "Черга порожня"), Description: tr(ctx, "Mail stays here only until it is delivered. What happened to it is in the log.", "Лист буває тут лише до доставки. Що з ним сталося, видно в журналі.")})
 		} else {
 			@ruta.Card(ruta.CardProps{Title: tr(ctx, "Waiting mail", "Листи в черзі"), Flush: true}) {
 				@ruta.Table(ruta.TableProps{Caption: tr(ctx, "Waiting mail", "Листи в черзі"), CaptionHidden: true, Stack: true}) {
@@ -363,5 +406,6 @@ templ queuePage(list []store.Outgoing) {
 				}
 			}
 		}
+		@logCard(lines)
 	}
 }

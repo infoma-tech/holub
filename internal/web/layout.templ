@@ -18,7 +18,8 @@ type pageProps struct {
 	Active    string // id of the open mailbox
 	Search    string
 	State     int64
-	Still     bool // must not be loaded again when something changes
+	Log       *int64 // count of log lines, if the page shows them
+	Still     bool   // must not be loaded again when something changes
 	Flash     flash
 	User      store.User
 	Mailboxes []mailbox
@@ -59,6 +60,13 @@ func (p pageProps) nav(ctx context.Context) []ruta.NavSection {
 		sections = append(sections, ruta.NavSection{Title: tr(ctx, "Folders", "Папки"), Items: own})
 	}
 	return sections
+}
+
+func (p pageProps) log() any {
+	if p.Log == nil {
+		return false // no attribute
+	}
+	return strconv.FormatInt(*p.Log, 10)
 }
 
 // title starts with the number of unread messages, so it shows in the tab.
@@ -109,6 +117,7 @@ templ page(p pageProps, content templ.Component) {
 			"data-title":    p.title(),
 			"data-state":    strconv.FormatInt(p.State, 10),
 			"data-still":    p.Still,
+			"data-log":      p.log(),
 			"data-flash":    p.Flash.Message,
 			"data-tone":     p.Flash.Tone,
 		},
