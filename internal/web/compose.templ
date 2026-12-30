@@ -1,7 +1,6 @@
 package web
 
 import (
-	"fmt"
 	"net/mail"
 	"strconv"
 	"strings"
@@ -80,25 +79,20 @@ templ composeProblem(text string) {
 	</div>
 }
 
+func kept(files []file) []ruta.FileItem {
+	var out []ruta.FileItem
+	for _, f := range files {
+		out = append(out, ruta.FileItem{Name: f.Name, Size: size(f.Size), Href: f.href(), InputName: "keep", InputValue: f.ref(),
+			Remove: templ.Attributes{"data-remove-file": true}, Attrs: newTab})
+	}
+	return out
+}
+
 // draftFiles is what every save replaces: the files that are stored by now, and
 // an empty field for more.
 templ draftFiles(files []file, saved string) {
 	<div id="draft-files">
-		if len(files) > 0 {
-			<ul class="files">
-				for _, f := range files {
-					<li>
-						<input type="hidden" name="keep" value={ f.ref() }/>
-						<a href={ templ.SafeURL(f.href()) } target="_blank" rel="noopener">
-							@ruta.Icon(ruta.IconPaperclip)
-							<span>{ f.Name }</span>
-							<small>{ size(f.Size) }</small>
-						</a>
-						@ruta.IconButton(ruta.IconButtonProps{Icon: ruta.IconX, Size: ruta.Small, Label: fmt.Sprintf(tr(ctx, "Remove %s", "Прибрати %s"), f.Name), Attrs: templ.Attributes{"data-remove-file": true}})
-					</li>
-				}
-			</ul>
-		}
+		@ruta.FileList(ruta.FileListProps{Items: kept(files)})
 		<div class="draft-line">
 			@ruta.FileInput(ruta.FileInputProps{FieldProps: ruta.FieldProps{Name: "file", Label: tr(ctx, "Attach files", "Додати файли")}, Multiple: true, Variant: ruta.FileButton})
 			<span class="muted" role="status">{ saved }</span>

@@ -277,6 +277,16 @@ func TestHTMLMessage(t *testing.T) {
 	}
 }
 
+func TestMessageWithoutSender(t *testing.T) {
+	f := setup(t)
+	f.deliver("Subject: nobody wrote this", "", "x")
+	r, page := f.get("/mail/1")
+	if r.StatusCode != http.StatusOK {
+		t.Errorf("the mailbox: %s", r.Status)
+	}
+	contains(t, page, "(no sender)", "nobody wrote this")
+}
+
 func TestActions(t *testing.T) {
 	f := setup(t)
 	m := f.deliver("From: bob@b.example", "Subject: x", "", "x")

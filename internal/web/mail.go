@@ -324,6 +324,8 @@ func (r *request) row(v view, messages []store.Message) row {
 			out.Names = tr(r.ctx, "(no recipient)", "(без одержувача)")
 		}
 		out.Names = tr(r.ctx, "To: ", "Кому: ") + out.Names
+	} else if strings.TrimSpace(out.Names) == "" {
+		out.Names = tr(r.ctx, "(no sender)", "(без відправника)")
 	}
 	return out
 }

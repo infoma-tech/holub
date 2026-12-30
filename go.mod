@@ -10,7 +10,7 @@ require (
 	github.com/emersion/go-msgauth v0.7.3
 	github.com/emersion/go-sasl v0.0.0-20241020182733-b788ff22d5a6
 	github.com/emersion/go-smtp v0.26.0
-	github.com/infoma-tech/ruta v0.6.2
+	github.com/infoma-tech/ruta v0.7.0
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/crypto v0.62.0
 	golang.org/x/net v0.65.0

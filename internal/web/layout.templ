@@ -100,7 +100,8 @@ templ page(p pageProps, content templ.Component) {
 		Brand:       brand(),
 		Nav:         p.nav(ctx),
 		SidebarFoot: userMenu(p),
-		Topbar:      topbar(p),
+		Search:      search(p),
+		Topbar:      topbar(),
 		Attrs: templ.Attributes{
 			"id":            "app",
 			"data-on:go":    "@get(evt.detail)",
@@ -123,8 +124,8 @@ templ brand() {
 	</a>
 }
 
-templ topbar(p pageProps) {
-	<form class="search" action={ templ.SafeURL(p.searchIn()) } role="search">
+templ search(p pageProps) {
+	<form action={ templ.SafeURL(p.searchIn()) } role="search">
 		@ruta.Input(ruta.InputProps{
 			FieldProps:  ruta.FieldProps{Name: "q", Label: tr(ctx, "Search mail", "Пошук у пошті"), LabelHidden: true},
 			Type:        ruta.InputSearch,
@@ -133,10 +134,13 @@ templ topbar(p pageProps) {
 			Attrs:       templ.Attributes{"data-key": "/"},
 		})
 	</form>
+}
+
+templ topbar() {
 	@ruta.ThemeToggle()
 	@ruta.IconButton(ruta.IconButtonProps{Icon: ruta.IconCircleHelp, Label: tr(ctx, "Keyboard shortcuts", "Клавіатурні скорочення"),
 		Attrs: ds.Merge(ruta.OpenDialog("keys"), templ.Attributes{"data-key": "?"})})
-	@ruta.Button(ruta.ButtonProps{Variant: ruta.Primary, Icon: ruta.IconPencil, Href: "/compose", Attrs: templ.Attributes{"data-key": "c"}}) {
+	@ruta.Button(ruta.ButtonProps{Variant: ruta.Primary, Icon: ruta.IconPencil, Href: "/compose", Compact: true, Attrs: templ.Attributes{"data-key": "c"}}) {
 		{ tr(ctx, "Write", "Написати") }
 	}
 	@keys()
@@ -163,31 +167,23 @@ templ userMenu(p pageProps) {
 
 templ keys() {
 	@ruta.Dialog(ruta.DialogProps{ID: "keys", Title: tr(ctx, "Keyboard shortcuts", "Клавіатурні скорочення"), Size: ruta.Small}) {
-		<dl class="keys">
-			for _, k := range [][3]string{
-				{"j / k", "Next, previous conversation", "Наступна, попередня розмова"},
-				{"u", "Back to the list", "Назад до списку"},
-				{"c", "Write a message", "Написати лист"},
-				{"r / a / f", "Reply, reply to all, forward", "Відповісти, відповісти всім, переслати"},
-				{"e", "Archive", "В архів"},
-				{"#", "Delete", "Видалити"},
-				{"s", "Star", "Позначити зіркою"},
-				{"Shift+U", "Mark as unread", "Позначити непрочитаним"},
-				{"/", "Search", "Пошук"},
-				{"Ctrl+Enter", "Send", "Надіслати"},
-			} {
-				<div>
-					<dt><kbd>{ k[0] }</kbd></dt>
-					<dd>{ tr(ctx, k[1], k[2]) }</dd>
-				</div>
-			}
-		</dl>
+		@ruta.ShortcutList(ruta.ShortcutListProps{Items: []ruta.Shortcut{
+			{Keys: []string{"j", "k"}, Label: tr(ctx, "Next, previous conversation", "Наступна, попередня розмова")},
+			{Keys: []string{"u"}, Label: tr(ctx, "Back to the list", "Назад до списку")},
+			{Keys: []string{"c"}, Label: tr(ctx, "Write a message", "Написати лист")},
+			{Keys: []string{"r", "a", "f"}, Label: tr(ctx, "Reply, reply to all, forward", "Відповісти, відповісти всім, переслати")},
+			{Keys: []string{"e"}, Label: tr(ctx, "Archive", "В архів")},
+			{Keys: []string{"#"}, Label: tr(ctx, "Delete", "Видалити")},
+			{Keys: []string{"s"}, Label: tr(ctx, "Star", "Позначити зіркою")},
+			{Keys: []string{"Shift+U"}, Label: tr(ctx, "Mark as unread", "Позначити непрочитаним")},
+			{Keys: []string{"/"}, Label: tr(ctx, "Search", "Пошук")},
+			{Keys: []string{"Ctrl+Enter"}, Label: tr(ctx, "Send", "Надіслати")},
+		}})
 	}
 }
 
 templ loginForm(address, problem string) {
-	<main class="login">
-		<img src={ assetURL("icon.svg") } alt="" width="48" height="48"/>
+	@ruta.CenteredPage(ruta.CenteredPageProps{Brand: logo()}) {
 		@ruta.Card(ruta.CardProps{Title: tr(ctx, "Sign in to your mail", "Вхід до пошти"), HeadingLevel: 1}) {
 			<form method="post" action="/login">
 				@ruta.FormGrid() {
@@ -206,5 +202,9 @@ templ loginForm(address, problem string) {
 				}
 			</form>
 		}
-	</main>
+	}
+}
+
+templ logo() {
+	<img src={ assetURL("icon.svg") } alt="" width="48" height="48"/>
 }

@@ -113,7 +113,7 @@ document.addEventListener('keydown', (e) => {
 	if (e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open]')) return;
 	if (e.target.matches('input:not([type=checkbox]), textarea, select')) return;
 	if (e.key === 'j' || e.key === 'k') {
-		const rows = [...document.querySelectorAll('.row a')];
+		const rows = [...document.querySelectorAll('.r-list-link')];
 		const at = rows.findIndex((a) => a.hasAttribute('aria-current') || a === document.activeElement);
 		const next = rows[at < 0 ? 0 : at + (e.key === 'j' ? 1 : -1)];
 		if (next instanceof HTMLElement) {

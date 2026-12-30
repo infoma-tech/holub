@@ -10,6 +10,7 @@ import (
 
 	"github.com/infoma-tech/ruta"
 
+	"github.com/infoma-tech/holub/internal/message"
 	"github.com/infoma-tech/holub/internal/store"
 )
 
@@ -19,105 +20,98 @@ templ tool(icon ruta.IconName, label, do, key string) {
 }
 
 templ mailPage(p mailProps) {
-	<div class={ "mail", templ.KV("mail-open", p.Thread != 0) }>
+	{{ split := ruta.SplitViewProps{
+		ListLabel: p.Mailbox.title(ctx),
+		ListAttrs: templ.Attributes{"id": fmt.Sprintf("list-%d", p.Mailbox.ID)},
+		Empty:     ruta.EmptyState(ruta.EmptyStateProps{Icon: ruta.IconInbox, Title: tr(ctx, "No conversation is open", "Розмову не відкрито")}),
+	} }}
+	if p.Thread != 0 {
+		{{ split.Detail, split.DetailLabel = reader(p), tr(ctx, "Conversation", "Розмова") }}
+		{{ split.DetailAttrs = templ.Attributes{"id": fmt.Sprintf("reader-%d", p.Thread)} }}
+	}
+	@ruta.SplitView(split) {
 		@threadList(p)
-		if p.Thread != 0 {
-			@reader(p)
-		} else {
-			<div class="mail-none">
-				@ruta.EmptyState(ruta.EmptyStateProps{Icon: ruta.IconInbox, Title: tr(ctx, "No conversation is open", "Розмову не відкрито")})
-			</div>
-		}
-	</div>
+	}
+}
+
+func (p mailProps) heading(ctx context.Context) string {
+	if p.Search != "" {
+		return tr(ctx, "Found: ", "Знайдено: ") + p.Search
+	}
+	return p.Mailbox.title(ctx)
 }
 
 templ threadList(p mailProps) {
-	<section class="list" id={ fmt.Sprintf("list-%d", p.Mailbox.ID) } aria-label={ p.Mailbox.title(ctx) }>
-		<form { post(p.list())... }>
-			<header class="list-head">
-				<h1>
-					if p.Search != "" {
-						{ tr(ctx, "Found: ", "Знайдено: ") + p.Search }
-					} else {
-						{ p.Mailbox.title(ctx) }
-					}
-				</h1>
-				<div class="list-tools" role="toolbar" aria-label={ tr(ctx, "Selected conversations", "Вибрані розмови") }>
-					@moveTools(p, false)
-					@tool(ruta.IconEye, tr(ctx, "Mark as read", "Позначити прочитаними"), "read", "")
-				</div>
-			</header>
-			if len(p.Rows) == 0 {
-				if p.Search != "" {
-					@ruta.EmptyState(ruta.EmptyStateProps{Compact: true, Title: tr(ctx, "Nothing found", "Нічого не знайдено")})
-				} else {
-					@ruta.EmptyState(ruta.EmptyStateProps{Icon: p.Mailbox.icon(), Title: tr(ctx, "Nothing here", "Тут порожньо")})
-				}
+	<form { post(p.list())... }>
+		@ruta.PaneHead(ruta.PaneHeadProps{Title: p.heading(ctx), HeadingLevel: 1, Selection: selectionTools(p), SelectionLabel: tr(ctx, "Selected conversations", "Вибрані розмови")})
+		if len(p.Rows) == 0 {
+			if p.Search != "" {
+				@ruta.EmptyState(ruta.EmptyStateProps{Compact: true, Title: tr(ctx, "Nothing found", "Нічого не знайдено")})
+			} else {
+				@ruta.EmptyState(ruta.EmptyStateProps{Icon: p.Mailbox.icon(), Title: tr(ctx, "Nothing here", "Тут порожньо")})
 			}
-			<ul class="rows">
-				for _, row := range p.Rows {
-					<li id={ fmt.Sprintf("row-%d", row.Thread) } class={ "row", templ.KV("row-unread", row.Unread) }>
-						@ruta.Checkbox(ruta.CheckProps{ID: fmt.Sprintf("pick-%d", row.Thread), Name: "thread", Value: strconv.FormatInt(row.Thread, 10),
-							Label: tr(ctx, "Select ", "Вибрати ") + row.Subject, LabelHidden: true})
-						<a
-							href={ templ.SafeURL(row.Href) }
-							if row.Thread == p.Thread {
-								aria-current="true"
-							}
-						>
-							<span class="row-names">
-								{ row.Names }
-								if row.Count > 1 {
-									<small>{ strconv.Itoa(row.Count) }</small>
-								}
-							</span>
-							<time datetime={ row.Last.ReceivedAt.Format("2006-01-02T15:04:05Z") }>{ shortTime(ctx, row.Last.ReceivedAt) }</time>
-							<span class="row-subject">
-								if row.Unread {
-									<span class="r-sr-only">{ tr(ctx, "Unread.", "Непрочитане.") }</span>
-								}
-								{ row.Subject }
-							</span>
-							<span class="row-marks">
-								if row.Attachments {
-									@ruta.Icon(ruta.IconPaperclip)
-								}
-								if row.Starred {
-									@star(true)
-								}
-							</span>
-							<span class="row-preview">{ row.Last.Preview }</span>
-						</a>
-					</li>
-				}
-			</ul>
+		}
+		@ruta.List(ruta.ListProps{}) {
+			for _, row := range p.Rows {
+				@ruta.ListRow(ruta.ListRowProps{
+					Href:     row.Href,
+					Title:    row.Names,
+					Count:    several(row.Count),
+					Subtitle: row.Subject,
+					Text:     row.Last.Preview,
+					Time:     shortTime(ctx, row.Last.ReceivedAt),
+					DateTime: row.Last.ReceivedAt.Format("2006-01-02T15:04:05Z"),
+					Marks:    marks(row),
+					Unread:   row.Unread,
+					Current:  row.Thread == p.Thread,
+					Select: ruta.CheckProps{ID: fmt.Sprintf("pick-%d", row.Thread), Name: "thread", Value: strconv.FormatInt(row.Thread, 10),
+						Label: tr(ctx, "Select ", "Вибрати ") + row.Subject},
+					Attrs: templ.Attributes{"id": fmt.Sprintf("row-%d", row.Thread)},
+				})
+			}
+		}
+	</form>
+	if p.More {
+		<p class="list-more">
+			@ruta.Button(ruta.ButtonProps{Variant: ruta.Ghost, Href: p.more()}) {
+				{ tr(ctx, "Show more", "Показати ще") }
+			}
+		</p>
+	}
+	if (p.Mailbox.Role == store.Trash || p.Mailbox.Role == store.Junk) && p.Search == "" && len(p.Rows) > 0 {
+		<form class="list-more" { post(fmt.Sprintf("/mail/%d/empty", p.Mailbox.ID))... }>
+			@ruta.ConfirmButton(ruta.ConfirmButtonProps{
+				ButtonProps:  ruta.ButtonProps{Variant: ruta.Ghost, Type: ruta.ButtonSubmit, Icon: ruta.IconTrash},
+				Question:     tr(ctx, "Delete everything here for good?", "Видалити все звідси назавжди?"),
+				ConfirmLabel: tr(ctx, "Delete all", "Видалити все"),
+			}) {
+				{ tr(ctx, "Delete all", "Видалити все") }
+			}
 		</form>
-		if p.More {
-			<p class="list-more">
-				@ruta.Button(ruta.ButtonProps{Variant: ruta.Ghost, Href: p.more()}) {
-					{ tr(ctx, "Show more", "Показати ще") }
-				}
-			</p>
-		}
-		if (p.Mailbox.Role == store.Trash || p.Mailbox.Role == store.Junk) && p.Search == "" && len(p.Rows) > 0 {
-			<form class="list-more" { post(fmt.Sprintf("/mail/%d/empty", p.Mailbox.ID))... }>
-				@ruta.ConfirmButton(ruta.ConfirmButtonProps{
-					ButtonProps:  ruta.ButtonProps{Variant: ruta.Ghost, Type: ruta.ButtonSubmit, Icon: ruta.IconTrash},
-					Question:     tr(ctx, "Delete everything here for good?", "Видалити все звідси назавжди?"),
-					ConfirmLabel: tr(ctx, "Delete all", "Видалити все"),
-				}) {
-					{ tr(ctx, "Delete all", "Видалити все") }
-				}
-			</form>
-		}
-	</section>
+	}
 }
 
-// ruta has no star yet.
-templ star(full bool) {
-	<svg class={ "r-icon star", templ.KV("star-full", full) } viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
-		<path d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5-5.9-3.1-5.9 3.1 1.2-6.5L2.5 9.4l6.6-.9z"></path>
-	</svg>
+func several(count int) string {
+	if count > 1 {
+		return strconv.Itoa(count)
+	}
+	return ""
+}
+
+templ marks(r row) {
+	if r.Attachments {
+		@ruta.Icon(ruta.IconPaperclip)
+		<span class="r-sr-only">{ tr(ctx, "Has attachments", "Є вкладення") }</span>
+	}
+	if r.Starred {
+		@ruta.Icon(ruta.IconStarFilled)
+		<span class="r-sr-only">{ tr(ctx, "Starred", "Із зіркою") }</span>
+	}
+}
+
+templ selectionTools(p mailProps) {
+	@moveTools(p, false)
+	@tool(ruta.IconEye, tr(ctx, "Mark as read", "Позначити прочитаними"), "read", "")
 }
 
 // moveTools are what fits the mailbox. Only the open thread listens to keys.
@@ -147,33 +141,18 @@ func key(on bool, key string) string {
 }
 
 templ reader(p mailProps) {
-	<article class="reader" id={ fmt.Sprintf("reader-%d", p.Thread) }>
-		if p.Unread {
-			<div id={ fmt.Sprintf("seen-%d", p.Thread) } data-init={ fmt.Sprintf("@post('/mail/%d/%d/seen')", p.Mailbox.ID, p.Thread) }></div>
-		}
-		<form class="reader-tools" role="toolbar" aria-label={ tr(ctx, "Conversation", "Розмова") } { post(p.list())... }>
-			<input type="hidden" name="thread" value={ strconv.FormatInt(p.Thread, 10) }/>
-			<input type="hidden" name="open" value="1"/>
+	if p.Unread {
+		<div id={ fmt.Sprintf("seen-%d", p.Thread) } data-init={ fmt.Sprintf("@post('/mail/%d/%d/seen')", p.Mailbox.ID, p.Thread) }></div>
+	}
+	<form { post(p.list())... }>
+		<input type="hidden" name="thread" value={ strconv.FormatInt(p.Thread, 10) }/>
+		<input type="hidden" name="open" value="1"/>
+		@ruta.PaneHead(ruta.PaneHeadProps{}) {
 			@ruta.IconButton(ruta.IconButtonProps{Icon: ruta.IconArrowLeft, Label: tr(ctx, "Back to the list", "Назад до списку"), Href: p.list(), Attrs: templ.Attributes{"data-key": "u"}})
 			@moveTools(p, true)
 			@tool(ruta.IconEyeOff, tr(ctx, "Mark as unread", "Позначити непрочитаним"), "unread", "U")
-			<button
-				type="submit"
-				class="r-btn r-btn-ghost r-btn-icon"
-				name="do"
-				data-key="s"
-				if p.Starred {
-					value="unstar"
-					title={ tr(ctx, "Remove star", "Зняти зірку") }
-					aria-label={ tr(ctx, "Remove star", "Зняти зірку") }
-				} else {
-					value="star"
-					title={ tr(ctx, "Star", "Позначити зіркою") }
-					aria-label={ tr(ctx, "Star", "Позначити зіркою") }
-				}
-			>
-				@star(p.Starred)
-			</button>
+			@ruta.ToggleButton(ruta.ToggleButtonProps{Label: tr(ctx, "Star", "Позначити зіркою"), Pressed: p.Starred, Icon: ruta.IconStarFilled, IconOff: ruta.IconStar,
+				Type: ruta.ButtonSubmit, Name: "do", Value: starAction(p.Starred), Attrs: templ.Attributes{"data-key": "s"}})
 			if len(p.Folders) > 0 {
 				@ruta.Menu(ruta.MenuProps{ID: "move-menu", Label: tr(ctx, "Move to a folder", "Перенести в папку"), Icon: ruta.IconMoreHorizontal, Variant: ruta.Ghost}) {
 					for _, m := range p.Folders {
@@ -183,13 +162,20 @@ templ reader(p mailProps) {
 					}
 				}
 			}
-		</form>
-		<h2>{ p.title(ctx) }</h2>
-		for _, m := range p.Messages {
-			@messageView(m)
 		}
-		@answers(p.Messages[len(p.Messages)-1])
-	</article>
+	</form>
+	<h2>{ p.title(ctx) }</h2>
+	for _, m := range p.Messages {
+		@messageView(m)
+	}
+	@answers(p.Messages[len(p.Messages)-1])
+}
+
+func starAction(starred bool) string {
+	if starred {
+		return "unstar"
+	}
+	return "star"
 }
 
 templ answers(m shown) {
@@ -242,17 +228,9 @@ templ messageView(m shown) {
 			@textBody(m.Content.Text)
 		}
 		if files := m.files(); len(files) > 0 {
-			<ul class="files">
-				for _, f := range files {
-					<li>
-						<a href={ templ.SafeURL(fmt.Sprintf("/message/%d/part/%d", m.ID, f.Index)) } target="_blank" rel="noopener">
-							@ruta.Icon(ruta.IconPaperclip)
-							<span>{ f.Name }</span>
-							<small>{ size(f.Size) }</small>
-						</a>
-					</li>
-				}
-			</ul>
+			<div class="message-files">
+				@ruta.FileList(ruta.FileListProps{Items: attachments(m.ID, files)})
+			</div>
 		}
 		<p class="message-foot">
 			if m.Draft {
@@ -265,6 +243,16 @@ templ messageView(m shown) {
 			}
 		</p>
 	</details>
+}
+
+var newTab = templ.Attributes{"target": "_blank", "rel": "noopener"}
+
+func attachments(id int64, parts []message.Part) []ruta.FileItem {
+	var out []ruta.FileItem
+	for _, f := range parts {
+		out = append(out, ruta.FileItem{Name: f.Name, Size: size(f.Size), Href: fmt.Sprintf("/message/%d/part/%d", id, f.Index), Attrs: newTab})
+	}
+	return out
 }
 
 templ addresses(label string, list []*mail.Address) {
