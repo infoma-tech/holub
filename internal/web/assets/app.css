@@ -5,7 +5,11 @@ td.code:first-child { min-width: 17rem; }
 .code { font-family: var(--r-font-mono); font-size: var(--r-text-sm); overflow-wrap: anywhere; }
 .r-sidebar-foot .r-btn { width: 100%; justify-content: flex-start; overflow: hidden; }
 
-.plain { list-style: none; padding: 0; display: grid; gap: var(--r-space-2); }
+/* Short forms in wide cards: buttons stay next to the fields they belong to. */
+.r-form-grid > .r-form-actions { justify-content: flex-start; }
+.r-table-wrap + p { margin-top: var(--r-space-4); }
+
+.plain { list-style: none; padding: 0; display: grid; gap: var(--r-space-2); max-width: var(--r-form-width); }
 .plain li { display: flex; align-items: center; justify-content: space-between; gap: var(--r-space-3); }
 .plain + form { margin-top: var(--r-space-5); }
 

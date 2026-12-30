@@ -222,16 +222,18 @@ templ accountsPage(p accountsProps) {
 					for _, u := range p.Users {
 						<tr>
 							<td>
-								{ u.Address }
-								if u.Admin {
-									@ruta.Badge(ruta.BadgeProps{Tone: ruta.Info}) {
-										{ tr(ctx, "admin", "адмін") }
+								<div>
+									{ u.Address }
+									if u.Admin {
+										@ruta.Badge(ruta.BadgeProps{Tone: ruta.Info}) {
+											{ tr(ctx, "admin", "адмін") }
+										}
 									}
-								}
-								if u.Name != "" {
-									<br/>
-									<span class="muted">{ u.Name }</span>
-								}
+									if u.Name != "" {
+										<br/>
+										<span class="muted">{ u.Name }</span>
+									}
+								</div>
 							</td>
 							<td>
 								<ul class="plain">
