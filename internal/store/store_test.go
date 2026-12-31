@@ -53,6 +53,8 @@ func deliver(t *testing.T, a *Account, lines ...string) {
 	must(t, a.Deliver(t.Context(), Inbox, strings.NewReader(strings.Join(lines, "\r\n")), time.Unix(1_800_000_000, 0)))
 }
 
+func lines(list ...string) io.Reader { return strings.NewReader(strings.Join(list, "\r\n")) }
+
 func TestLookup(t *testing.T) {
 	s, ctx := newStore(t), t.Context()
 	must(t, s.AddDomain(ctx, "Example.org"))

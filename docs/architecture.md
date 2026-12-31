@@ -119,6 +119,8 @@ There is no external database, cache or consensus system at any size. The price 
 - **Message:** raw message (by hash), thread, one mailbox, IMAP UID, flags and keywords, dates, size, `modseq`.
 - **Change log:** each write bumps the account's `modseq`.
 
+Filters are rows of the account database and run in the transaction that stores a message for the inbox. A condition is a piece of text in the sender, recipients, subject or body; an action moves the message, marks it as read or stars it. Mail that failed the DMARC check stays in Junk, whatever the filters say.
+
 The account `modseq` is the JMAP state, and can serve as the IMAP CONDSTORE/QRESYNC mod-sequence if that is added later, so both protocols sync from the same rows. A message is in exactly one mailbox (folders, not labels): this keeps IMAP simple and matches what people expect.
 
 ## Mail flow
@@ -155,7 +157,7 @@ The server answers `250` only after every recipient's copy is on disk; if one wr
 What makes mailflare feel good is the bar: a calm layout, instant reactions, keyboard control.
 
 - templ + Datastar + ruta. Server-rendered, no SPA, no JS build. One small script of our own (`app.js`) covers what is left: links, keys, autosave, the size of message frames.
-- Three views: mail (mailboxes, threads, reader, composer), settings (profile, password, mail programs, folders), admin (accounts, addresses, domains with the DNS records to publish, queue).
+- Three views: mail (mailboxes, threads, reader, composer), settings (profile, password, mail programs, folders, filters), admin (accounts, addresses, domains with the DNS records to publish, queue).
 - **Every state has a URL**, and the server renders it as a whole page. An open page asks for the next one with Datastar, which changes only what differs. Links, the result of an action and new mail all go this one way, so there is no second set of code for partial updates.
 - **Live updates:** the page listens to a stream (`/events`) that only says "something changed" with the number of the last change, and then asks for its own URL again. It never does so while the user is writing.
 - **HTML mail** is the riskiest input there is, so there are three walls: our sanitizer drops scripts, forms and event handlers and takes remote pictures out; the page of the message has a content security policy that allows neither scripts nor connections; and it stands in a sandboxed frame. Remote pictures load only after the reader asks for them. Attachments are always downloads, except pictures.
@@ -200,4 +202,4 @@ Mailboxes with a special purpose go to ours, by their attribute or else by commo
 
 ## Later, if needed
 
-CalDAV/CardDAV (with `emersion/go-webdav`) and a calendar view, Sieve filters and vacation replies, DMARC and TLS reports, a junk classifier, TOTP. Each is a separate decision, not a promise.
+CalDAV/CardDAV (with `emersion/go-webdav`) and a calendar view, Sieve and vacation replies, DMARC and TLS reports, a junk classifier, TOTP. Each is a separate decision, not a promise.

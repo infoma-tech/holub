@@ -14,6 +14,7 @@ td.code:first-child { min-width: 17rem; }
 .user-menu .r-btn { width: 100%; justify-content: flex-start; overflow: hidden; }
 .aliases { display: grid; gap: var(--r-space-1); justify-items: start; }
 .aliases .plain { width: 100%; }
+.access { display: flex; flex-wrap: wrap; gap: var(--r-space-1); }
 .aliases > .r-btn { margin-inline-start: calc(-1 * var(--r-space-3)); }
 .record { display: flex; align-items: center; justify-content: space-between; gap: var(--r-space-3); }
 

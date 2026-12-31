@@ -1,0 +1,84 @@
+package web
+
+import (
+	"strconv"
+
+	"github.com/infoma-tech/ruta"
+
+	"github.com/infoma-tech/holub/internal/store"
+)
+
+templ filtersPage(list []store.MailFilter, boxes []mailbox) {
+	@settingsPage("filters") {
+		@ruta.Card(ruta.CardProps{Title: tr(ctx, "Filters", "Фільтри"), Actions: newFilterButton(),
+			Description: tr(ctx, "They sort new mail before it gets to the inbox. If several move a message, the first one decides.", "Вони розкладають нові листи ще до «Вхідних». Якщо лист переносять кілька фільтрів, вирішує перший.")}) {
+			if len(list) == 0 {
+				<p class="muted">{ tr(ctx, "You have no filters yet.", "Фільтрів ще немає.") }</p>
+			} else {
+				<ul class="plain">
+					for _, f := range list {
+						<li>
+							<div>
+								<div>{ filterConditions(ctx, f) }</div>
+								<div class="muted">{ filterActions(ctx, f, boxes) }</div>
+							</div>
+							<div class="folder-tools">
+								@ruta.Button(ruta.ButtonProps{Variant: ruta.Ghost, Size: ruta.Small, Href: filtersAt + "/" + strconv.FormatInt(f.ID, 10)}) {
+									{ tr(ctx, "Change", "Змінити") }
+								}
+								<form { post(filtersAt + "/remove")... }>
+									<input type="hidden" name="id" value={ strconv.FormatInt(f.ID, 10) }/>
+									@ruta.ConfirmButton(ruta.ConfirmButtonProps{ButtonProps: ruta.ButtonProps{Variant: ruta.Ghost, Size: ruta.Small, Type: ruta.ButtonSubmit},
+										Question: tr(ctx, "Delete the filter? Mail that it sorted stays where it is.", "Видалити фільтр? Уже розкладені листи лишаться на місці."), ConfirmLabel: tr(ctx, "Delete", "Видалити")}) {
+										{ tr(ctx, "Delete", "Видалити") }
+									}
+								</form>
+							</div>
+						</li>
+					}
+				</ul>
+			}
+		}
+	}
+}
+
+templ newFilterButton() {
+	@ruta.Button(ruta.ButtonProps{Size: ruta.Small, Icon: ruta.IconPlus, Href: filtersAt + "/new"}) {
+		{ tr(ctx, "New filter", "Новий фільтр") }
+	}
+}
+
+templ filterPage(f store.MailFilter, boxes []mailbox, problem string) {
+	{{
+		title, folder := tr(ctx, "New filter", "Новий фільтр"), ""
+		if f.ID != 0 {
+			title = tr(ctx, "Change the filter", "Змінити фільтр")
+		}
+		if f.Mailbox != 0 {
+			folder = strconv.FormatInt(f.Mailbox, 10)
+		}
+	}}
+	@settingsPage("filters") {
+		if problem != "" {
+			@ruta.Callout(ruta.CalloutProps{Tone: ruta.Danger}) {
+				{ problem }
+			}
+		}
+		@ruta.Card(ruta.CardProps{Title: title, Description: tr(ctx, "A message has to meet all conditions that you fill in. A part of a word or address is enough, in upper or lower case.", "Лист має відповідати всім заповненим умовам. Досить частини слова чи адреси, великі й малі літери не розрізняються.")}) {
+			<form { post(filtersAt)... }>
+				<input type="hidden" name="id" value={ strconv.FormatInt(f.ID, 10) }/>
+				@ruta.FormGrid() {
+					@ruta.Input(ruta.InputProps{FieldProps: ruta.FieldProps{Name: "from", ID: "filter-from", Label: tr(ctx, "From", "Від")}, Value: f.Sender, Placeholder: "shop.example", Autocomplete: ruta.AutocompleteOff})
+					@ruta.Input(ruta.InputProps{FieldProps: ruta.FieldProps{Name: "to", ID: "filter-to", Label: tr(ctx, "To or Cc", "Кому або копія")}, Value: f.Recipients, Autocomplete: ruta.AutocompleteOff})
+					@ruta.Input(ruta.InputProps{FieldProps: ruta.FieldProps{Name: "subject", ID: "filter-subject", Label: tr(ctx, "Subject", "Тема")}, Value: f.Subject, Autocomplete: ruta.AutocompleteOff})
+					@ruta.Input(ruta.InputProps{FieldProps: ruta.FieldProps{Name: "text", ID: "filter-text", Label: tr(ctx, "Text of the message", "Текст листа")}, Value: f.Body, Autocomplete: ruta.AutocompleteOff})
+					@ruta.Select(ruta.SelectProps{FieldProps: ruta.FieldProps{Name: "folder", ID: "filter-folder", Label: tr(ctx, "Put it into the folder", "Покласти в папку")}, Value: folder, Options: filterFolders(ctx, boxes)})
+					@ruta.Checkbox(ruta.CheckProps{Name: "seen", ID: "filter-seen", Label: tr(ctx, "Mark as read", "Позначити прочитаним"), Checked: f.Seen})
+					@ruta.Checkbox(ruta.CheckProps{Name: "star", ID: "filter-star", Label: tr(ctx, "Add a star", "Додати зірочку"), Checked: f.Flagged})
+					@ruta.Checkbox(ruta.CheckProps{Name: "existing", ID: "filter-existing", Label: tr(ctx, "Do this now with the mail in the inbox too", "Застосувати зараз і до листів у «Вхідних»")})
+					@save(tr(ctx, "Save filter", "Зберегти фільтр"))
+				}
+			</form>
+		}
+	}
+}

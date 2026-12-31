@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -205,7 +206,38 @@ func (r *request) showAccounts(address, password string) error {
 	if err != nil {
 		return err
 	}
-	return r.page(tr(r.ctx, "Accounts", "Скриньки"), accountsPage(accountsProps{Users: list, Domains: domains, New: address, Password: password}))
+	p := accountsProps{Domains: domains, New: address, Password: password, Me: r.user.ID}
+	for _, u := range list {
+		account, release, err := r.h.Store.Account(r.ctx, u.ID)
+		if err != nil {
+			return err
+		}
+		usage, err := account.Usage(r.ctx)
+		release()
+		if err != nil {
+			return err
+		}
+		p.Users = append(p.Users, userRow{User: u, Usage: usage})
+	}
+	return r.page(tr(r.ctx, "Accounts", "Скриньки"), accountsPage(p))
+}
+
+// setAdmin gives or takes the right to administer the server. Nobody can take
+// their own, so there is always someone left who has it.
+func (r *request) setAdmin() error {
+	addr, admin := r.PostFormValue("address"), r.PostFormValue("admin") == "yes"
+	if !admin && slices.Contains(r.user.Addresses, addr) {
+		return r.refuse("/admin", tr(r.ctx, "You cannot take this right from yourself.", "Забрати це право в себе не можна."))
+	}
+	message := tr(r.ctx, "No longer an administrator: ", "Більше не адміністратор: ")
+	if admin {
+		message = tr(r.ctx, "Now an administrator: ", "Тепер адміністратор: ")
+	}
+	err := r.h.Store.SetAdmin(r.ctx, addr, admin)
+	if text, ok := r.explain(err); ok {
+		return r.refuse("/admin", text)
+	}
+	return r.after(err, "/admin", message+addr)
 }
 
 // explain turns what is wrong with an address or a domain into words.
@@ -318,7 +350,7 @@ func (r *request) queue() error {
 	}
 	lines, count := r.h.Journal.Lines() // before the queue, so that no change is missed
 	r.log = &count
-	var all []store.Outgoing
+	var all []queued
 	for _, id := range ids {
 		account, release, err := r.h.Store.Account(r.ctx, id)
 		if err != nil {
@@ -329,7 +361,50 @@ func (r *request) queue() error {
 		if err != nil {
 			return err
 		}
-		all = append(all, list...)
+		for _, o := range list {
+			all = append(all, queued{Outgoing: o, Account: id})
+		}
 	}
 	return r.page(tr(r.ctx, "Queue and log", "Черга й журнал"), queuePage(all, lines))
+}
+
+// changeQueue tries waiting mail again at once, or gives up on it.
+func (r *request) changeQueue() error {
+	const here = "/admin/queue"
+	owner, err := strconv.ParseInt(r.PostFormValue("account"), 10, 64)
+	if err != nil {
+		return errNotFound
+	}
+	id, err := strconv.ParseInt(r.PostFormValue("id"), 10, 64)
+	if err != nil {
+		return errNotFound
+	}
+	if ids, err := r.h.Store.AccountIDs(r.ctx); err != nil {
+		return err
+	} else if !slices.Contains(ids, owner) {
+		return errNotFound
+	}
+	account, release, err := r.h.Store.Account(r.ctx, owner)
+	if err != nil {
+		return err
+	}
+	defer release()
+	do, message := account.RetryNow, tr(r.ctx, "Trying again", "Надсилаємо ще раз")
+	switch r.PostFormValue("do") {
+	case "retry":
+	case "cancel":
+		do, message = account.CancelDelivery, tr(r.ctx, "Taken out of the queue", "Прибрано з черги")
+	default:
+		return errNotFound
+	}
+	ok, err := do(r.ctx, id)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return r.refuse(here, tr(r.ctx, "This message is being delivered right now, or has left the queue.", "Цей лист саме надсилається або вже вийшов із черги."))
+	}
+	r.h.Submission.Queued(owner)
+	r.h.Log.Info("queue changed by an administrator", "do", r.PostFormValue("do"), "admin", r.user.Address, "account", owner)
+	return r.done(here, message)
 }

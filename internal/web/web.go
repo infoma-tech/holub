@@ -120,6 +120,10 @@ func (h *Handler) routes() http.Handler {
 	user("POST /settings/devices/remove", (*request).removeDevice)
 	user("GET /settings/folders", (*request).folders)
 	user("POST /settings/folders/remove", (*request).removeFolder)
+	user("GET /settings/filters", (*request).filters)
+	user("GET /settings/filters/{id}", (*request).filter)
+	user("POST /settings/filters", (*request).saveFilter)
+	user("POST /settings/filters/remove", (*request).removeFilter)
 	user("POST /folders", (*request).newFolder)
 	user("POST /folders/move", (*request).moveFolder)
 
@@ -134,6 +138,7 @@ func (h *Handler) routes() http.Handler {
 	admin("GET /admin", (*request).accounts)
 	admin("POST /admin/accounts", (*request).addAccount)
 	admin("POST /admin/accounts/reset", (*request).resetAccount)
+	admin("POST /admin/accounts/admin", (*request).setAdmin)
 	admin("POST /admin/aliases", (*request).addAlias)
 	admin("POST /admin/aliases/remove", (*request).removeAlias)
 	admin("GET /admin/domains", (*request).domains)
@@ -142,6 +147,7 @@ func (h *Handler) routes() http.Handler {
 	admin("GET /admin/monitoring", (*request).monitoring)
 	admin("POST /admin/monitoring/check", (*request).checkNow)
 	admin("GET /admin/queue", (*request).queue)
+	admin("POST /admin/queue", (*request).changeQueue)
 
 	// Requests from other sites that change something are refused.
 	return h.Metrics.HTTP(secure(http.NewCrossOriginProtection().Handler(http.MaxBytesHandler(mux, maxForm))))

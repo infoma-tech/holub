@@ -72,8 +72,8 @@ func openAccount(ctx context.Context, dir string, create bool) (*Account, error)
 	return &Account{dir: dir, db: db, watchers: map[chan struct{}]struct{}{}}, nil
 }
 
-// Deliver stores a raw message in the mailbox with the given role. When it
-// returns without an error, the message is on disk.
+// Deliver stores a raw message in the mailbox with the given role, or where the
+// filters want it if that is the inbox. When it returns without an error, the message is on disk.
 func (a *Account) Deliver(ctx context.Context, role Role, raw io.Reader, receivedAt time.Time) error {
 	m, err := a.stage(raw)
 	if err != nil {
@@ -85,7 +85,13 @@ func (a *Account) Deliver(ctx context.Context, role Role, raw io.Reader, receive
 		if err != nil {
 			return err
 		}
-		_, _, err = a.insert(ctx, tx, m, mailbox, nil, receivedAt)
+		var flags []string
+		if role == Inbox {
+			if mailbox, flags, err = sortNew(ctx, tx, m.info, mailbox); err != nil {
+				return err
+			}
+		}
+		_, _, err = a.insert(ctx, tx, m, mailbox, flags, receivedAt)
 		return err
 	})
 }

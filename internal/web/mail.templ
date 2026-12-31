@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/mail"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -282,6 +283,7 @@ templ messageView(m shown) {
 			} else {
 				<a href={ templ.SafeURL(fmt.Sprintf("/compose?reply=%d", m.ID)) }>{ tr(ctx, "Reply", "Відповісти") }</a>
 				<a href={ templ.SafeURL(m.link("source")) } target="_blank" rel="noopener">{ tr(ctx, "Source", "Джерело") }</a>
+				<a href={ templ.SafeURL(filtersAt + "/new?from=" + url.QueryEscape(m.from().Address)) }>{ tr(ctx, "Filter mail like this", "Фільтрувати такі листи") }</a>
 			}
 		</p>
 	</details>

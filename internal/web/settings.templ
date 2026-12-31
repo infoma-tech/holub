@@ -21,6 +21,7 @@ templ settingsPage(active string) {
 		{Label: tr(ctx, "Profile", "Профіль"), Href: "/settings", Icon: ruta.IconUser, Active: active == "profile"},
 		{Label: tr(ctx, "Mail programs", "Поштові програми"), Href: "/settings/devices", Icon: ruta.IconPhone, Active: active == "devices"},
 		{Label: tr(ctx, "Folders", "Папки"), Href: "/settings/folders", Icon: ruta.IconFileText, Active: active == "folders"},
+		{Label: tr(ctx, "Filters", "Фільтри"), Href: filtersAt, Icon: ruta.IconScroll, Active: active == "filters"},
 	}}) {
 		@ruta.Stack(ruta.StackProps{}) {
 			{ children... }
@@ -204,8 +205,14 @@ templ adminPage(active string) {
 	}
 }
 
+type userRow struct {
+	store.User
+	Usage store.Status
+}
+
 type accountsProps struct {
-	Users    []store.User
+	Users    []userRow
+	Me       int64
 	Domains  []string
 	New      string // the account that just got a password
 	Password string
@@ -232,7 +239,9 @@ templ accountsPage(p accountsProps) {
 					<tr>
 						<th scope="col">{ tr(ctx, "Address", "Адреса") }</th>
 						<th scope="col">{ tr(ctx, "More addresses", "Інші адреси") }</th>
-						<th scope="col">{ tr(ctx, "Password", "Пароль") }</th>
+						<th scope="col" class="r-num">{ tr(ctx, "Messages", "Листи") }</th>
+						<th scope="col" class="r-num">{ tr(ctx, "Size", "Розмір") }</th>
+						<th scope="col">{ tr(ctx, "Access", "Доступ") }</th>
 					</tr>
 				</thead>
 				<tbody>
@@ -270,19 +279,26 @@ templ accountsPage(p accountsProps) {
 											}
 										</ul>
 									}
-									@ruta.Button(ruta.ButtonProps{Variant: ruta.Ghost, Size: ruta.Small, Icon: ruta.IconPlus, Attrs: ruta.OpenDialog(aliasDialog(u))}) {
+									@ruta.Button(ruta.ButtonProps{Variant: ruta.Ghost, Size: ruta.Small, Icon: ruta.IconPlus, Attrs: ruta.OpenDialog(aliasDialog(u.User))}) {
 										{ tr(ctx, "Add address", "Додати адресу") }
 									}
 								</div>
 							</td>
+							<td class="r-num">{ strconv.Itoa(int(u.Usage.Messages)) }</td>
+							<td class="r-num">{ size(u.Usage.Size) }</td>
 							<td>
-								<form { post("/admin/accounts/reset")... }>
-									<input type="hidden" name="address" value={ u.Address }/>
-									@ruta.ConfirmButton(ruta.ConfirmButtonProps{ButtonProps: ruta.ButtonProps{Size: ruta.Small, Type: ruta.ButtonSubmit},
-										Question: tr(ctx, "Give a new password to ", "Створити новий пароль для ") + u.Address + "?", ConfirmLabel: tr(ctx, "New password", "Новий пароль")}) {
-										{ tr(ctx, "New password", "Новий пароль") }
+								<div class="access">
+									<form { post("/admin/accounts/reset")... }>
+										<input type="hidden" name="address" value={ u.Address }/>
+										@ruta.ConfirmButton(ruta.ConfirmButtonProps{ButtonProps: ruta.ButtonProps{Size: ruta.Small, Type: ruta.ButtonSubmit},
+											Question: tr(ctx, "Give a new password to ", "Створити новий пароль для ") + u.Address + "?", ConfirmLabel: tr(ctx, "New password", "Новий пароль")}) {
+											{ tr(ctx, "New password", "Новий пароль") }
+										}
+									</form>
+									if u.ID != p.Me {
+										@adminRight(u.User)
 									}
-								</form>
+								</div>
 							</td>
 						</tr>
 					}
@@ -302,12 +318,12 @@ templ accountsPage(p accountsProps) {
 				</form>
 			}
 			for _, u := range p.Users {
-				@ruta.Dialog(ruta.DialogProps{ID: aliasDialog(u), Title: tr(ctx, "One more address", "Ще одна адреса"), Dismiss: ruta.DismissRequest,
+				@ruta.Dialog(ruta.DialogProps{ID: aliasDialog(u.User), Title: tr(ctx, "One more address", "Ще одна адреса"), Dismiss: ruta.DismissRequest,
 					Description: tr(ctx, "Mail for it goes to ", "Листи на неї потраплятимуть до ") + u.Address}) {
 					<form { post("/admin/aliases")... }>
 						<input type="hidden" name="address" value={ u.Address }/>
 						@ruta.FormGrid() {
-							@addressFields("alias", aliasDialog(u), tr(ctx, "New address", "Нова адреса"), p.Domains, u.Address)
+							@addressFields("alias", aliasDialog(u.User), tr(ctx, "New address", "Нова адреса"), p.Domains, u.Address)
 							@save(tr(ctx, "Add address", "Додати адресу"))
 						}
 					</form>
@@ -315,6 +331,24 @@ templ accountsPage(p accountsProps) {
 			}
 		}
 	}
+}
+
+templ adminRight(u store.User) {
+	{{
+		to, label := "yes", tr(ctx, "Make admin", "Зробити адміном")
+		question := tr(ctx, "Let this person administer the server and all accounts: ", "Дозволити керувати сервером і всіма скриньками: ") + u.Address + "?"
+		if u.Admin {
+			to, label = "no", tr(ctx, "Take admin right", "Забрати права адміна")
+			question = tr(ctx, "Take the right to administer the server from ", "Забрати право керувати сервером у ") + u.Address + "?"
+		}
+	}}
+	<form { post("/admin/accounts/admin")... }>
+		<input type="hidden" name="address" value={ u.Address }/>
+		<input type="hidden" name="admin" value={ to }/>
+		@ruta.ConfirmButton(ruta.ConfirmButtonProps{ButtonProps: ruta.ButtonProps{Variant: ruta.Ghost, Size: ruta.Small, Type: ruta.ButtonSubmit}, Question: question, ConfirmLabel: label}) {
+			{ label }
+		}
+	</form>
 }
 
 func aliasDialog(u store.User) string { return "alias-" + strconv.FormatInt(u.ID, 10) }
@@ -466,7 +500,42 @@ templ logCard(lines []journal.Line) {
 	}
 }
 
-templ queuePage(list []store.Outgoing, lines []journal.Line) {
+// queued is mail in the queue of an account.
+type queued struct {
+	store.Outgoing
+	Account int64
+}
+
+templ queueTools(o queued) {
+	if o.Trying {
+		<span class="muted">{ tr(ctx, "Being sent", "Надсилається") }</span>
+	} else {
+		<div class="folder-tools">
+			@queueForm(o, "retry") {
+				@ruta.Button(ruta.ButtonProps{Size: ruta.Small, Type: ruta.ButtonSubmit}) {
+					{ tr(ctx, "Try now", "Надіслати зараз") }
+				}
+			}
+			@queueForm(o, "cancel") {
+				@ruta.ConfirmButton(ruta.ConfirmButtonProps{ButtonProps: ruta.ButtonProps{Variant: ruta.Ghost, Size: ruta.Small, Type: ruta.ButtonSubmit},
+					Question: tr(ctx, "Do not send this message to ", "Не надсилати цей лист на ") + o.Recipient + tr(ctx, "? The sender will not be told.", "? Відправник про це не дізнається."), ConfirmLabel: tr(ctx, "Do not send", "Не надсилати")}) {
+					{ tr(ctx, "Cancel", "Скасувати") }
+				}
+			}
+		</div>
+	}
+}
+
+templ queueForm(o queued, do string) {
+	<form { post("/admin/queue")... }>
+		<input type="hidden" name="do" value={ do }/>
+		<input type="hidden" name="account" value={ strconv.FormatInt(o.Account, 10) }/>
+		<input type="hidden" name="id" value={ strconv.FormatInt(o.ID, 10) }/>
+		{ children... }
+	</form>
+}
+
+templ queuePage(list []queued, lines []journal.Line) {
 	@adminPage("queue") {
 		if len(list) == 0 {
 			@ruta.EmptyState(ruta.EmptyStateProps{Compact: true, Title: tr(ctx, "The queue is empty: mail leaves it as soon as it is delivered", "Черга порожня: лист зникає з неї одразу після доставки")})
@@ -480,6 +549,7 @@ templ queuePage(list []store.Outgoing, lines []journal.Line) {
 							<th scope="col">{ tr(ctx, "Attempts", "Спроби") }</th>
 							<th scope="col">{ tr(ctx, "Next", "Наступна") }</th>
 							<th scope="col">{ tr(ctx, "Last problem", "Остання проблема") }</th>
+							<th scope="col">{ tr(ctx, "Actions", "Дії") }</th>
 						</tr>
 					</thead>
 					<tbody>
@@ -490,6 +560,9 @@ templ queuePage(list []store.Outgoing, lines []journal.Line) {
 								<td>{ strconv.Itoa(o.Attempts) }</td>
 								<td>{ longTime(ctx, o.NextAt) }</td>
 								<td>{ o.Error }</td>
+								<td>
+									@queueTools(o)
+								</td>
 							</tr>
 						}
 					</tbody>

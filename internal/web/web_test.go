@@ -411,6 +411,19 @@ func TestComposeAndSend(t *testing.T) {
 	}
 	_, page = f.get("/admin/queue")
 	contains(t, page, "hidden@elsewhere.example", "message submitted", "from=sales@example.org", "data-log=")
+	change := func(do string, o store.Outgoing) string {
+		_, page := f.post("/admin/queue", url.Values{"do": {do}, "account": {"1"}, "id": {strconv.FormatInt(o.ID, 10)}})
+		return page
+	}
+	contains(t, change("retry", out[0]), "Trying again")
+	contains(t, change("cancel", out[0]), "Taken out of the queue")
+	contains(t, change("cancel", out[0]), "has left the queue")
+	if r, _ := f.post("/admin/queue", url.Values{"do": {"cancel"}, "account": {"99"}, "id": {"1"}}); r.StatusCode != http.StatusNotFound {
+		t.Errorf("queue of an unknown account: %s", r.Status)
+	}
+	if out, err = f.account("ann@example.org").Outgoing(t.Context()); err != nil || len(out) != 1 {
+		t.Errorf("queue: %+v, %v", out, err)
+	}
 	blob, err := f.account("ann@example.org").OpenBlob(sent[0].Blob)
 	must(t, err)
 	defer func() { _ = blob.Close() }()
@@ -654,4 +667,50 @@ func TestRemoveFolderInTree(t *testing.T) {
 	must(t, a.RenameMailbox(t.Context(), "Archive", "Safe/Archive"))
 	_, page = f.post("/settings/folders/remove", url.Values{"path": {"Safe"}, "back": {"/mail/1"}})
 	contains(t, page, "Move that one out first")
+}
+
+func TestFilterPages(t *testing.T) {
+	f := setup(t)
+	a := f.account("ann@example.org")
+	must(t, a.CreateMailbox(t.Context(), "Bills"))
+	m, err := a.Mailbox(t.Context(), "Bills")
+	must(t, err)
+	folder := strconv.FormatInt(m.ID, 10)
+	f.deliver("From: <bill@shop.example>", "To: ann@example.org", "Subject: Invoice", "", "x")
+
+	_, page := f.get("/settings/filters/new?from=bill%40shop.example")
+	contains(t, page, `value="bill@shop.example"`, ">Bills<")
+	_, page = f.post("/settings/filters", url.Values{"id": {"0"}, "from": {"shop"}})
+	contains(t, page, "at least one action", `value="shop"`)
+
+	_, page = f.post("/settings/filters", url.Values{"id": {"0"}, "from": {"shop"}, "subject": {"invoice"}, "folder": {folder}, "seen": {"on"}, "existing": {"on"}})
+	contains(t, page, "that matched: 1", "From: shop, subject: invoice", "To the folder Bills, mark as read")
+	if n := len(f.messages("ann@example.org", store.Inbox)); n != 0 {
+		t.Errorf("%d in the inbox", n)
+	}
+
+	_, page = f.get("/settings/filters/1")
+	contains(t, page, "Change the filter", `value="invoice"`)
+	_, page = f.post("/settings/filters", url.Values{"id": {"1"}, "to": {"sales"}, "star": {"on"}})
+	contains(t, page, "Filter saved", "To: sales", "Add a star")
+	_, page = f.post("/settings/filters/remove", url.Values{"id": {"1"}})
+	contains(t, page, "You have no filters yet")
+	if r, _ := f.get("/settings/filters/1"); r.StatusCode != http.StatusNotFound {
+		t.Errorf("deleted filter: %s", r.Status)
+	}
+}
+
+func TestAdminRight(t *testing.T) {
+	f := setup(t)
+	_, page := f.post("/admin/accounts/admin", url.Values{"address": {"sales@example.org"}, "admin": {"no"}})
+	contains(t, page, "cannot take this right from yourself")
+	_, page = f.post("/admin/accounts/admin", url.Values{"address": {"ben@example.org"}, "admin": {"yes"}})
+	contains(t, page, "Now an administrator", "Take admin right")
+	f.client = f.login("ben@example.org")
+	_, page = f.post("/admin/accounts/admin", url.Values{"address": {"ann@example.org"}, "admin": {"no"}})
+	contains(t, page, "No longer an administrator")
+	f.client = f.login("ann@example.org")
+	if r, _ := f.get("/admin"); r.StatusCode != http.StatusNotFound {
+		t.Errorf("after losing the right: %s", r.Status)
+	}
 }

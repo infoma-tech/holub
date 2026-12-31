@@ -98,15 +98,17 @@ func (a *Account) Submit(ctx context.Context, s Submission) error {
 
 // Outgoing is a recipient that still has to get a message.
 type Outgoing struct {
+	ID                int64
 	Sender, Recipient string
 	CreatedAt, NextAt time.Time
 	Attempts          int
 	Error             string // of the last attempt
+	Trying            bool   // an attempt is going on
 }
 
 // Outgoing lists what waits in the queue.
 func (a *Account) Outgoing(ctx context.Context) ([]Outgoing, error) {
-	rows, err := a.db.QueryContext(ctx, `SELECT sender, recipient, created_at, next_at, attempts, error FROM outgoing ORDER BY id`)
+	rows, err := a.db.QueryContext(ctx, `SELECT id, sender, recipient, created_at, next_at, attempts, error, trying FROM outgoing ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -115,7 +117,7 @@ func (a *Account) Outgoing(ctx context.Context) ([]Outgoing, error) {
 	for rows.Next() {
 		var o Outgoing
 		var created, next int64
-		if err := rows.Scan(&o.Sender, &o.Recipient, &created, &next, &o.Attempts, &o.Error); err != nil {
+		if err := rows.Scan(&o.ID, &o.Sender, &o.Recipient, &created, &next, &o.Attempts, &o.Error, &o.Trying); err != nil {
 			return nil, err
 		}
 		o.CreatedAt, o.NextAt = time.Unix(created, 0), time.Unix(next, 0)
@@ -136,7 +138,7 @@ func (a *Account) NextDelivery(ctx context.Context) (at time.Time, ok bool, err 
 func (a *Account) ClaimDeliveries(ctx context.Context, now time.Time, lease time.Duration) ([]Delivery, error) {
 	var list []Delivery
 	err := a.update(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `UPDATE outgoing SET attempts = attempts + 1, next_at = ? WHERE next_at <= ?
+		rows, err := tx.QueryContext(ctx, `UPDATE outgoing SET attempts = attempts + 1, next_at = ?, trying = 1 WHERE next_at <= ?
 			RETURNING id, submission, blob, sender, recipient, domain, created_at, attempts`, now.Add(lease).Unix(), now.Unix())
 		if err != nil {
 			return err
@@ -171,9 +173,45 @@ func (a *Account) ClaimDeliveries(ctx context.Context, now time.Time, lease time
 // attempt that failed for the given reason.
 func (a *Account) RetryDelivery(ctx context.Context, recipients []int64, at time.Time, reason string) error {
 	return a.update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE outgoing SET next_at = ?, error = ? WHERE id IN (SELECT value FROM json_each(?))`, at.Unix(), reason, encodeIDs(recipients))
+		_, err := tx.ExecContext(ctx, `UPDATE outgoing SET next_at = ?, error = ?, trying = 0 WHERE id IN (SELECT value FROM json_each(?))`, at.Unix(), reason, encodeIDs(recipients))
 		return err
 	})
+}
+
+// RetryNow makes a waiting recipient due. It returns false if there is nothing
+// to do: the message is gone, or on its way at this moment.
+func (a *Account) RetryNow(ctx context.Context, recipient int64) (ok bool, err error) {
+	err = a.update(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE outgoing SET next_at = unixepoch() WHERE id = ? AND trying = 0`, recipient)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		ok = n > 0
+		return err
+	})
+	return ok, err
+}
+
+// CancelDelivery gives up on a waiting recipient without telling the sender. It
+// returns false in the same cases as RetryNow.
+func (a *Account) CancelDelivery(ctx context.Context, recipient int64) (ok bool, err error) {
+	var blob string
+	err = a.update(ctx, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, `DELETE FROM outgoing WHERE id = ? AND trying = 0 RETURNING blob`, recipient).Scan(&blob)
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	return true, a.dropBlobs(ctx, []string{blob})
+}
+
+// Usage counts all messages of the account and their size.
+func (a *Account) Usage(ctx context.Context) (s Status, err error) {
+	err = a.db.QueryRowContext(ctx, `SELECT count(*), coalesce(sum(size), 0) FROM message`).Scan(&s.Messages, &s.Size)
+	return s, err
 }
 
 // FinishDelivery forgets some recipients of a delivery.
