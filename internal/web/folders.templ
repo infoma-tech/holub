@@ -69,24 +69,30 @@ func (f folder) badge() string {
 	return strconv.Itoa(int(f.Count))
 }
 
-// drag tells app.js what can be dropped on a mailbox and whether it can be
-// dragged itself.
-func (f folder) drag() templ.Attributes {
-	return templ.Attributes{
-		"data-mailbox": f.id(),
-		"data-path":    f.Path,
-		"data-mail":    f.Role != store.Drafts && f.Role != store.Sent,
-		"data-holds":   f.holds(),
-		"data-folder":  f.Role == "",
-		"draggable":    strconv.FormatBool(f.Role == ""),
+// folderRows are the rows of the tree. app.js needs to know which mailbox a row
+// is and whether mail can be dropped on it.
+func folderRows(ctx context.Context, p pageProps, list []folder) []ruta.TreeItem {
+	var out []ruta.TreeItem
+	for _, f := range list {
+		row := ruta.TreeItem{
+			ID: f.Path, Label: f.Name, Href: "/mail/" + f.id(), Icon: f.icon(), Badge: f.badge(),
+			Current: f.id() == p.Active && p.Search == "",
+			Movable: f.Role == "", Accepts: f.holds(),
+			Attrs: templ.Attributes{"data-mailbox": f.id(), "data-mail": f.Role != store.Drafts && f.Role != store.Sent},
+			Items: folderRows(ctx, p, f.Inside),
+		}
+		if f.holds() {
+			row.Actions = folderActions(f, p.URL)
+		}
+		out = append(out, row)
 	}
+	return out
 }
 
 templ sidebar(p pageProps) {
-	<nav class="r-nav folders" aria-label={ tr(ctx, "Mailboxes", "Поштові папки") }>
-		@folderTree(p, folders(ctx, p.Mailboxes))
-		<div class="to-top" data-holds data-path="">{ tr(ctx, "Drop here for the top level", "Відпустіть тут, щоб винести на верхній рівень") }</div>
-		<button type="button" class="r-nav-item" { ruta.OpenDialog("new-folder")... } data-in="">
+	<nav class="r-nav" aria-label={ tr(ctx, "Mailboxes", "Поштові папки") }>
+		@ruta.Tree(ruta.TreeProps{ID: "folders", Items: folderRows(ctx, p, folders(ctx, p.Mailboxes))})
+		<button type="button" class="r-nav-item new-folder" { ruta.OpenDialog("new-folder")... } data-in="">
 			@ruta.Icon(ruta.IconPlus)
 			<span>{ tr(ctx, "New folder", "Нова папка") }</span>
 		</button>
@@ -96,40 +102,11 @@ templ sidebar(p pageProps) {
 	</div>
 }
 
-templ folderTree(p pageProps, list []folder) {
-	if len(list) > 0 {
-		<ul>
-			for _, f := range list {
-				<li>
-					<div class="folder">
-						<a
-							class="r-nav-item"
-							href={ templ.SafeURL("/mail/" + f.id()) }
-							{ f.drag()... }
-							if f.id() == p.Active && p.Search == "" {
-								aria-current="page"
-							}
-						>
-							@ruta.Icon(f.icon())
-							<span>{ f.Name }</span>
-							if f.badge() != "" {
-								<span class="r-count">{ f.badge() }</span>
-							}
-						</a>
-						if f.holds() {
-							<div class="folder-actions">
-								@ruta.IconButton(ruta.IconButtonProps{Icon: ruta.IconPlus, Size: ruta.Small, Label: tr(ctx, "New folder in ", "Нова папка в ") + f.title(ctx),
-									Attrs: ds.Merge(ruta.OpenDialog("new-folder"), templ.Attributes{"data-in": f.Path})})
-								if f.Role == "" {
-									@removeFolder(f, p.URL)
-								}
-							</div>
-						}
-					</div>
-					@folderTree(p, f.Inside)
-				</li>
-			}
-		</ul>
+templ folderActions(f folder, back string) {
+	@ruta.IconButton(ruta.IconButtonProps{Icon: ruta.IconPlus, Size: ruta.Small, Label: tr(ctx, "New folder in ", "Нова папка в ") + f.title(ctx),
+		Attrs: ds.Merge(ruta.OpenDialog("new-folder"), templ.Attributes{"data-in": f.Path})})
+	if f.Role == "" {
+		@removeFolder(f, back)
 	}
 }
 

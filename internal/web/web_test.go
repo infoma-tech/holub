@@ -489,14 +489,14 @@ func TestFolders(t *testing.T) {
 		t.Errorf("a new folder leads to %s", r.Request.URL)
 	}
 	_, page := f.post("/folders", url.Values{"name": {"Bills"}, "in": {"Work"}})
-	contains(t, page, "<span>Work</span>", "<span>Bills</span>", `data-in="Work/Bills"`)
+	contains(t, page, `<span class="r-tree-label">Work</span>`, `<span class="r-tree-label">Bills</span>`, `data-in="Work/Bills"`)
 	if _, err := f.account("ann@example.org").Mailbox(t.Context(), "Work/Bills"); err != nil {
 		t.Error(err)
 	}
 	_, page = f.post("/folders", url.Values{"name": {"Bills"}, "in": {"Work"}})
 	contains(t, page, `data-tone="danger"`)
 	_, page = f.post("/folders", url.Values{"name": {"News"}, "in": {"INBOX"}})
-	contains(t, page, "<span>News</span>", `data-in="INBOX/News"`, `href="/mail/1"`)
+	contains(t, page, `<span class="r-tree-label">News</span>`, `data-in="INBOX/News"`, `href="/mail/1"`)
 
 	account := f.account("ann@example.org")
 	f.post("/folders/move", url.Values{"path": {"Work"}, "in": {"INBOX/News"}, "back": {"/mail/1"}})

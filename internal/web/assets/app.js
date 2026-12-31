@@ -40,51 +40,26 @@ function keepAll() {
 
 /* ── Dragging conversations and folders onto mailboxes ── */
 
-/** @type {{ rows?: HTMLElement[], path?: string } | undefined} */
-let dragged;
-
-/** @param {EventTarget | null} target */
-function dropOn(target) {
-	const to = target instanceof Element ? target.closest('.folders [data-path]') : null;
-	if (!(to instanceof HTMLElement) || !dragged) return null;
-	if (dragged.rows) {
-		const list = document.getElementById('threads');
-		return to.dataset.mail !== undefined && (list?.dataset.search !== undefined || to.dataset.mailbox !== list?.dataset.mailbox) ? to : null;
-	}
-	const path = dragged.path ?? '', into = to.dataset.path ?? '';
-	const around = path.slice(0, Math.max(path.lastIndexOf('/'), 0));
-	return to.dataset.holds !== undefined && into !== around && !`${into}/`.startsWith(`${path}/`) ? to : null;
-}
-
-/** @param {Element | null} to */
-function mark(to) {
-	for (const el of document.querySelectorAll('.drop')) if (el !== to) el.classList.remove('drop');
-	to?.classList.add('drop');
-}
+/** @type {HTMLElement[]} */
+let rows = []; // the conversations on their way
+let dragging = false;
 
 document.addEventListener('dragstart', (e) => {
 	if (!(e.target instanceof Element) || !e.dataTransfer) return;
-	const row = e.target.closest('#threads .r-list-row');
-	const link = e.target.closest('.folders [data-folder]');
-	const list = document.getElementById('threads');
-	let text = '';
-	if (row instanceof HTMLElement && list) {
-		const ticked = picks().filter((pick) => pick.checked).map((pick) => /** @type {HTMLElement} */ (pick.closest('.r-list-row')));
-		const rows = ticked.includes(row) ? ticked : [row];
-		dragged = { rows };
-		const count = all()?.checked && all()?.name && ticked.includes(row) ? list.dataset.total : rows.length;
-		text = rows.length > 1 ? `${list.dataset.many}${count}` : row.querySelector('.r-list-subtitle')?.textContent ?? '';
-	} else if (link instanceof HTMLElement && !document.getElementById('compose')) { // moving a folder shows a new page
-		dragged = { path: link.dataset.path };
-		text = link.querySelector('span')?.textContent ?? '';
-		// Changing the page at once would end the drag in Chrome.
-		setTimeout(() => document.body.classList.toggle('drags-folder', !!dragged));
-	} else {
+	if (e.target.closest('#folders') && document.getElementById('compose')) {
+		e.preventDefault(); // moving a folder shows a new page
 		return;
 	}
+	dragging = true;
+	const row = e.target.closest('#threads .r-list-row');
+	const list = document.getElementById('threads');
+	if (!(row instanceof HTMLElement) || !list) return;
+	const ticked = picks().filter((pick) => pick.checked).map((pick) => /** @type {HTMLElement} */ (pick.closest('.r-list-row')));
+	rows = ticked.includes(row) ? ticked : [row];
+	const count = all()?.checked && all()?.name && ticked.includes(row) ? list.dataset.total : rows.length;
 	const note = document.createElement('div');
-	note.className = 'drag-note';
-	note.textContent = text;
+	note.className = 'r-tree-note';
+	note.textContent = rows.length > 1 ? `${list.dataset.many}${count}` : row.querySelector('.r-list-subtitle')?.textContent ?? '';
 	document.body.append(note);
 	e.dataTransfer.setDragImage(note, -12, -4);
 	setTimeout(() => note.remove());
@@ -92,45 +67,41 @@ document.addEventListener('dragstart', (e) => {
 	e.dataTransfer.clearData();
 	e.dataTransfer.setData('application/x-holub', '1');
 	e.dataTransfer.effectAllowed = 'move';
+}, true);
+
+document.addEventListener('ruta:tree-drag', (e) => {
+	const to = /** @type {HTMLElement} */ (e.target).dataset, list = document.getElementById('threads')?.dataset;
+	if (rows.length && to.mail !== undefined && (list?.search !== undefined || to.mailbox !== list?.mailbox)) e.preventDefault();
 });
 
-document.addEventListener('dragover', (e) => {
-	if (!dragged) return;
-	const to = dropOn(e.target);
-	mark(to);
-	if (to) e.preventDefault();
-});
-
-document.addEventListener('drop', (e) => {
-	const to = dropOn(e.target);
-	if (!to || !dragged) return;
-	e.preventDefault();
-	const { rows, path } = dragged;
-	const form = document.getElementById(rows ? 'threads' : 'move-folder');
+document.addEventListener('ruta:tree-drop', (e) => {
+	const form = document.getElementById('threads');
 	if (!(form instanceof HTMLFormElement)) return;
-	if (rows) {
-		for (const pick of picks()) pick.checked = rows.some((row) => row.contains(pick));
-		const box = all();
-		if (box?.checked && !picks().every((pick) => pick.checked)) box.checked = false;
-		const field = document.createElement('input');
-		field.type = 'hidden';
-		field.name = 'to';
-		field.value = to.dataset.mailbox ?? '';
-		form.append(field);
-		form.requestSubmit();
-		setTimeout(() => field.remove());
-	} else {
-		/** @type {Record<string, string>} */
-		const values = { path: path ?? '', in: to.dataset.path ?? '', back: location.pathname };
-		for (const [name, value] of Object.entries(values)) /** @type {HTMLInputElement} */ (form.elements.namedItem(name)).value = value;
-		form.requestSubmit();
-	}
+	for (const pick of picks()) pick.checked = rows.some((row) => row.contains(pick));
+	const box = all();
+	if (box?.checked && !picks().every((pick) => pick.checked)) box.checked = false;
+	const field = document.createElement('input');
+	field.type = 'hidden';
+	field.name = 'to';
+	field.value = /** @type {HTMLElement} */ (e.target).dataset.mailbox ?? '';
+	form.append(field);
+	form.requestSubmit();
+	setTimeout(() => field.remove());
+});
+
+document.addEventListener('ruta:tree-move', (e) => {
+	const form = document.getElementById('move-folder');
+	if (!(form instanceof HTMLFormElement)) return;
+	const { id, into } = /** @type {CustomEvent} */ (e).detail;
+	/** @type {Record<string, string>} */
+	const values = { path: id, in: into, back: location.pathname };
+	for (const [name, value] of Object.entries(values)) /** @type {HTMLInputElement} */ (form.elements.namedItem(name)).value = value;
+	form.requestSubmit();
 });
 
 document.addEventListener('dragend', () => {
-	dragged = undefined;
-	mark(null);
-	document.body.classList.remove('drags-folder');
+	rows = [];
+	dragging = false;
 	refresh();
 });
 
@@ -167,7 +138,7 @@ function arrived() {
 /** Shows new mail, unless the page is busy or holds what the user typed. */
 function refresh() {
 	const root = app();
-	if (!root || loading || dragged || root.dataset.still !== undefined || document.querySelector('dialog[open]')) return;
+	if (!root || loading || dragging || root.dataset.still !== undefined || document.querySelector('dialog[open]')) return;
 	const newLog = root.dataset.log !== undefined && logged > Number(root.dataset.log);
 	if (state <= Number(root.dataset.state) && !newLog) return;
 	// A field that is being filled in would lose its text.

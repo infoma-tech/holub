@@ -61,7 +61,11 @@ func serve(ctx context.Context, c config.Config, st *store.Store) error {
 	resolver := new(smtp.DNS)
 	queue := outbound.NewQueue(st, log, outbound.NewSender(c.Hostname, st, resolver, log))
 	queue.Metrics = counts
-	watch := &monitor.Monitor{Config: c, Store: st, Log: log, Resolver: resolver, Metrics: counts, Queue: queue}
+	public := resolver
+	if c.Monitor.Resolver.IsValid() {
+		public = smtp.DNSAt(c.Monitor.Resolver)
+	}
+	watch := &monitor.Monitor{Config: c, Store: st, Log: log, Resolver: public, Metrics: counts, Queue: queue}
 	inbound := &smtp.Inbound{Hostname: c.Hostname, Store: st, Resolver: resolver, Log: log, TempDir: temp, Metrics: counts}
 	submission := &smtp.Submission{Hostname: c.Hostname, Store: st, Log: log, TempDir: temp, Queued: queue.Wake, Metrics: counts}
 	pages := (&web.Handler{Config: c, Store: st, Log: log, Journal: recent, Submission: submission, Metrics: counts, Monitor: watch}).Server()

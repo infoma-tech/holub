@@ -30,6 +30,7 @@ type Config struct {
 	HTTP HTTP `yaml:"http"`
 	// Metrics is for Prometheus. It has no login, so keep it inside the cluster.
 	Metrics Metrics `yaml:"metrics"`
+	Monitor Monitor `yaml:"monitor"`
 }
 
 // TLS names PEM files. Without them the server receives mail unencrypted, and
@@ -54,6 +55,12 @@ type IMAP struct {
 
 type Metrics struct {
 	Listen string `yaml:"listen"` // empty: off
+}
+
+type Monitor struct {
+	// Resolver is the DNS server that the checks ask, such as 1.1.1.1:53. Set it
+	// when the server's own DNS answers differently from the public one.
+	Resolver netip.AddrPort `yaml:"resolver"`
 }
 
 type HTTP struct {

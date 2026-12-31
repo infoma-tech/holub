@@ -45,6 +45,12 @@ persistence:
   # Block storage; NFS does not work.
   storageClassName: ""
 
+# The DNS server that the checks of the monitoring page ask, such as 1.1.1.1:53.
+# Set it when the DNS of the cluster answers differently from the public one:
+# the checks have to see what other mail servers see.
+monitor:
+  resolver: ""
+
 # Prometheus metrics on port 9090 (named "metrics") of the pod, at /metrics. No
 # Service and no ingress has this port, so scrape the pod itself.
 metrics:

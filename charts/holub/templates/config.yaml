@@ -21,3 +21,6 @@ data:
     {{- if .Values.metrics.enabled }}
     metrics: {listen: ":9090"}
     {{- end }}
+    {{- with .Values.monitor.resolver }}
+    monitor: {resolver: {{ . | quote }}}
+    {{- end }}

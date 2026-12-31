@@ -55,6 +55,8 @@ Administration → Monitoring shows whether DNS records, reverse DNS, the certif
 
 The same is there for Prometheus: port 9090 of the pod serves `/metrics`, and no Service or ingress exposes it. Counters and gauges start with `holub_`. With `metrics.dashboard.enabled: true` the chart also creates a ConfigMap with a [Grafana dashboard](charts/holub/dashboards/holub.json). Outside Kubernetes, set `metrics.listen`.
 
+The checks have to see what other mail servers see. If the DNS of your network has its own answers for your names or addresses, set `monitor.resolver` to a public server, such as `1.1.1.1:53`.
+
 These are worth an alert:
 
 | Expression | Meaning |

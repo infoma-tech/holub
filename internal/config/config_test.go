@@ -18,6 +18,8 @@ func TestLoad(t *testing.T) {
 		"no address":      {"hostname: mx.example.org\n", false},
 		"cert but no key": {good + "tls: {cert: a.pem}\n", false},
 		"bad web name":    {good + "http: {hostname: \"a b\"}\n", false},
+		"resolver":        {good + "monitor: {resolver: \"1.1.1.1:53\"}\n", true},
+		"no port":         {good + "monitor: {resolver: 1.1.1.1}\n", false},
 		"empty":           {"", false},
 	} {
 		t.Run(name, func(t *testing.T) {

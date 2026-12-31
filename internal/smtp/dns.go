@@ -3,6 +3,7 @@ package smtp
 import (
 	"context"
 	"net"
+	"net/netip"
 	"strings"
 )
 
@@ -18,6 +19,13 @@ type Resolver interface {
 // within the search domains of resolv.conf, and in Kubernetes there are several.
 type DNS struct {
 	net.Resolver
+}
+
+// DNSAt asks one server instead of those of the system.
+func DNSAt(server netip.AddrPort) *DNS {
+	return &DNS{net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return new(net.Dialer).DialContext(ctx, network, server.String())
+	}}}
 }
 
 func absolute(name string) string {
