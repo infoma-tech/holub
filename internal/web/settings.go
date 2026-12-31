@@ -125,7 +125,7 @@ func (r *request) newFolder() error {
 		return err
 	}
 	m, err := r.account.Mailbox(r.ctx, path)
-	return r.after(err, fmt.Sprintf("/mail/%d", m.ID), tr(r.ctx, "Folder created", "Папку створено"))
+	return r.after(err, fmt.Sprintf("/mail/%d", m.ID), "") // it opens, which says enough
 }
 
 // moveFolder puts a folder, with those in it, into another one, and may give it

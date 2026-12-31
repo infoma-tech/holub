@@ -226,6 +226,16 @@ if (app()) {
 	document.addEventListener('focusout', () => setTimeout(refresh));
 }
 
+document.addEventListener('click', (e) => {
+	const button = e.target instanceof Element ? e.target.closest('[data-in]') : null;
+	const dialog = document.getElementById('new-folder');
+	const field = dialog?.querySelector('[name=in]');
+	if (!(button instanceof HTMLElement) || !(field instanceof HTMLInputElement)) return;
+	field.value = button.dataset.in ?? '';
+	const title = dialog?.querySelector('h2');
+	if (title) title.textContent = button.getAttribute('aria-label') ?? button.textContent?.trim() ?? '';
+}, true);
+
 // A dialog has done its part once its form is sent; the answer replaces the page.
 document.addEventListener('submit', (e) => {
 	if (e.target instanceof HTMLFormElement && !e.defaultPrevented) e.target.closest('dialog')?.close();

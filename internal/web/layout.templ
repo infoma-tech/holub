@@ -132,7 +132,7 @@ templ topbar(p pageProps) {
 	}
 	@keys()
 	// Not in the sidebar: on phones that closes when a dialog opens.
-	@newFolder(p)
+	@newFolder()
 	// app.js sends it when a folder is dropped somewhere.
 	<form id="move-folder" { post("/folders/move")... } hidden>
 		<input type="hidden" name="path"/>

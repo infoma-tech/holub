@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/infoma-tech/ruta"
+	"github.com/infoma-tech/ruta/ds"
 
 	"github.com/infoma-tech/holub/internal/store"
 )
@@ -59,16 +60,6 @@ func holders(ctx context.Context, list []mailbox) []ruta.Option {
 	return out
 }
 
-// here is the path of the open mailbox, if a folder can be made in it.
-func (p pageProps) here() string {
-	for _, m := range p.Mailboxes {
-		if m.id() == p.Active && m.holds() && m.Role != store.Inbox {
-			return m.Path
-		}
-	}
-	return ""
-}
-
 func (f folder) badge() string {
 	if f.Count == 0 || f.Role == store.Trash {
 		return ""
@@ -93,7 +84,7 @@ templ sidebar(p pageProps) {
 	<nav class="r-nav folders" aria-label={ tr(ctx, "Mailboxes", "Поштові папки") }>
 		@folderTree(p, folders(ctx, p.Mailboxes))
 		<div class="to-top" data-holds data-path="">{ tr(ctx, "Drop here for the top level", "Відпустіть тут, щоб винести на верхній рівень") }</div>
-		<button type="button" class="r-nav-item" { ruta.OpenDialog("new-folder")... }>
+		<button type="button" class="r-nav-item" { ruta.OpenDialog("new-folder")... } data-in="">
 			@ruta.Icon(ruta.IconPlus)
 			<span>{ tr(ctx, "New folder", "Нова папка") }</span>
 		</button>
@@ -108,20 +99,26 @@ templ folderTree(p pageProps, list []folder) {
 		<ul>
 			for _, f := range list {
 				<li>
-					<a
-						class="r-nav-item"
-						href={ templ.SafeURL("/mail/" + f.id()) }
-						{ f.drag()... }
-						if f.id() == p.Active && p.Search == "" {
-							aria-current="page"
+					<div class="folder">
+						<a
+							class="r-nav-item"
+							href={ templ.SafeURL("/mail/" + f.id()) }
+							{ f.drag()... }
+							if f.id() == p.Active && p.Search == "" {
+								aria-current="page"
+							}
+						>
+							@ruta.Icon(f.icon())
+							<span>{ f.Name }</span>
+							if f.badge() != "" {
+								<span class="r-count">{ f.badge() }</span>
+							}
+						</a>
+						if f.holds() {
+							@ruta.IconButton(ruta.IconButtonProps{Icon: ruta.IconPlus, Size: ruta.Small, Label: tr(ctx, "New folder in ", "Нова папка в ") + f.title(ctx),
+								Attrs: ds.Merge(ruta.OpenDialog("new-folder"), templ.Attributes{"data-in": f.Path})})
 						}
-					>
-						@ruta.Icon(f.icon())
-						<span>{ f.Name }</span>
-						if f.badge() != "" {
-							<span class="r-count">{ f.badge() }</span>
-						}
-					</a>
+					</div>
 					@folderTree(p, f.Inside)
 				</li>
 			}
@@ -129,13 +126,14 @@ templ folderTree(p pageProps, list []folder) {
 	}
 }
 
-templ newFolder(p pageProps) {
+// newFolder is one dialog for all buttons: app.js notes the folder of the button
+// that opened it and shows its name as the title.
+templ newFolder() {
 	@ruta.Dialog(ruta.DialogProps{ID: "new-folder", Title: tr(ctx, "New folder", "Нова папка"), Size: ruta.Small, Dismiss: ruta.DismissRequest}) {
 		<form { post("/folders")... }>
+			<input type="hidden" name="in"/>
 			@ruta.FormGrid() {
 				@ruta.Input(ruta.InputProps{FieldProps: ruta.FieldProps{Name: "name", ID: "folder-name", Label: tr(ctx, "Name", "Назва"), Required: true}})
-				@ruta.Select(ruta.SelectProps{FieldProps: ruta.FieldProps{Name: "in", ID: "folder-in", Label: tr(ctx, "Inside the folder", "Усередині папки")},
-					Options: holders(ctx, p.Mailboxes), Value: p.here()})
 				@save(tr(ctx, "Create folder", "Створити папку"))
 			}
 		</form>
