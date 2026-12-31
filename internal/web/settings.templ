@@ -170,7 +170,7 @@ templ foldersPage(list []mailbox) {
 								<form { post("/settings/folders/remove")... }>
 									<input type="hidden" name="path" value={ m.Path }/>
 									@ruta.ConfirmButton(ruta.ConfirmButtonProps{ButtonProps: ruta.ButtonProps{Variant: ruta.Ghost, Size: ruta.Small, Type: ruta.ButtonSubmit},
-										Question: tr(ctx, "Delete the folder and all mail in it: ", "Видалити папку з усіма листами: ") + m.title(ctx) + "?", ConfirmLabel: tr(ctx, "Delete", "Видалити")}) {
+										Question: removeQuestion(ctx, m, list), ConfirmLabel: tr(ctx, "Delete", "Видалити")}) {
 										{ tr(ctx, "Delete", "Видалити") }
 									}
 								</form>

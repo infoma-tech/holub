@@ -91,11 +91,31 @@ func folderRows(ctx context.Context, p pageProps, list []folder) []ruta.TreeItem
 			Items: folderRows(ctx, p, f.Inside),
 		}
 		if f.holds() {
-			row.Actions = folderActions(f, p.URL)
+			row.Actions = folderActions(f, p)
 		}
 		out = append(out, row)
 	}
 	return out
+}
+
+// removeQuestion names the folders that go together with the one to delete.
+func removeQuestion(ctx context.Context, m mailbox, list []mailbox) string {
+	const most = 5
+	question := tr(ctx, "Delete the folder and all mail in it: ", "Видалити папку з усіма листами: ") + m.title(ctx) + "?"
+	var inside []string
+	for _, other := range list {
+		if name, ok := strings.CutPrefix(other.Path, m.Path+"/"); ok {
+			inside = append(inside, name)
+		}
+	}
+	if len(inside) == 0 {
+		return question
+	}
+	names := strings.Join(inside[:min(len(inside), most)], ", ")
+	if more := len(inside) - most; more > 0 {
+		names += tr(ctx, " and more: ", " та ще ") + strconv.Itoa(more)
+	}
+	return question + tr(ctx, " The folders inside it go too: ", " Папки всередині теж буде видалено: ") + names + "."
 }
 
 func sidebar(p pageProps) templ.Component {
@@ -122,7 +142,7 @@ func sidebar(p pageProps) templ.Component {
 		var templ_7745c5c3_Var2 string
 		templ_7745c5c3_Var2, templ_7745c5c3_Err = templruntime.NewAttributeExpression(tr(ctx, "Mailboxes", "Поштові папки")).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/folders.templ`, Line: 93, Col: 82}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/folders.templ`, Line: 113, Col: 82}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var2)
 		if templ_7745c5c3_Err != nil {
@@ -177,7 +197,7 @@ func sidebar(p pageProps) templ.Component {
 		var templ_7745c5c3_Var3 string
 		templ_7745c5c3_Var3, templ_7745c5c3_Err = templ.JoinStringErrs(tr(ctx, "New folder", "Нова папка"))
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/folders.templ`, Line: 97, Col: 55}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/folders.templ`, Line: 117, Col: 55}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var3))
 		if templ_7745c5c3_Err != nil {
@@ -199,7 +219,7 @@ func sidebar(p pageProps) templ.Component {
 	})
 }
 
-func folderActions(f folder, back string) templ.Component {
+func folderActions(f folder, p pageProps) templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
 		if templ_7745c5c3_CtxErr := ctx.Err(); templ_7745c5c3_CtxErr != nil {
@@ -222,7 +242,7 @@ func folderActions(f folder, back string) templ.Component {
 			return templ_7745c5c3_Err
 		}
 		if f.Role == "" {
-			templ_7745c5c3_Err = removeFolder(f, back).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = removeFolder(f, p).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -231,7 +251,7 @@ func folderActions(f folder, back string) templ.Component {
 	})
 }
 
-func removeFolder(f folder, back string) templ.Component {
+func removeFolder(f folder, p pageProps) templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
 		if templ_7745c5c3_CtxErr := ctx.Err(); templ_7745c5c3_CtxErr != nil {
@@ -278,7 +298,7 @@ func removeFolder(f folder, back string) templ.Component {
 		var templ_7745c5c3_Var6 string
 		templ_7745c5c3_Var6, templ_7745c5c3_Err = templruntime.NewAttributeExpression(f.Path).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/folders.templ`, Line: 116, Col: 49}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/folders.templ`, Line: 136, Col: 49}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var6)
 		if templ_7745c5c3_Err != nil {
@@ -289,9 +309,9 @@ func removeFolder(f folder, back string) templ.Component {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var7 string
-		templ_7745c5c3_Var7, templ_7745c5c3_Err = templruntime.NewAttributeExpression(back).Resolve(ctx)
+		templ_7745c5c3_Var7, templ_7745c5c3_Err = templruntime.NewAttributeExpression(p.URL).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/folders.templ`, Line: 117, Col: 47}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/folders.templ`, Line: 137, Col: 48}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var7)
 		if templ_7745c5c3_Err != nil {
@@ -303,7 +323,7 @@ func removeFolder(f folder, back string) templ.Component {
 		}
 		templ_7745c5c3_Err = ruta.ConfirmButton(ruta.ConfirmButtonProps{
 			ButtonProps: ruta.ButtonProps{Variant: ruta.Ghost, Size: ruta.Small, Type: ruta.ButtonSubmit, Icon: ruta.IconTrash, Attrs: templ.Attributes{"class": "r-btn-icon", "aria-label": label, "title": label}},
-			Question:    tr(ctx, "Delete the folder and all mail in it: ", "Видалити папку з усіма листами: ") + f.title(ctx) + "?", ConfirmLabel: tr(ctx, "Delete", "Видалити"),
+			Question:    removeQuestion(ctx, f.mailbox, p.Mailboxes), ConfirmLabel: tr(ctx, "Delete", "Видалити"),
 		}).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
@@ -472,7 +492,7 @@ func changeFolder(m mailbox, list []mailbox) templ.Component {
 			var templ_7745c5c3_Var13 string
 			templ_7745c5c3_Var13, templ_7745c5c3_Err = templruntime.NewAttributeExpression(m.Path).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/folders.templ`, Line: 143, Col: 50}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/folders.templ`, Line: 163, Col: 50}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var13)
 			if templ_7745c5c3_Err != nil {

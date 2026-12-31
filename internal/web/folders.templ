@@ -82,11 +82,31 @@ func folderRows(ctx context.Context, p pageProps, list []folder) []ruta.TreeItem
 			Items: folderRows(ctx, p, f.Inside),
 		}
 		if f.holds() {
-			row.Actions = folderActions(f, p.URL)
+			row.Actions = folderActions(f, p)
 		}
 		out = append(out, row)
 	}
 	return out
+}
+
+// removeQuestion names the folders that go together with the one to delete.
+func removeQuestion(ctx context.Context, m mailbox, list []mailbox) string {
+	const most = 5
+	question := tr(ctx, "Delete the folder and all mail in it: ", "Видалити папку з усіма листами: ") + m.title(ctx) + "?"
+	var inside []string
+	for _, other := range list {
+		if name, ok := strings.CutPrefix(other.Path, m.Path+"/"); ok {
+			inside = append(inside, name)
+		}
+	}
+	if len(inside) == 0 {
+		return question
+	}
+	names := strings.Join(inside[:min(len(inside), most)], ", ")
+	if more := len(inside) - most; more > 0 {
+		names += tr(ctx, " and more: ", " та ще ") + strconv.Itoa(more)
+	}
+	return question + tr(ctx, " The folders inside it go too: ", " Папки всередині теж буде видалено: ") + names + "."
 }
 
 templ sidebar(p pageProps) {
@@ -102,22 +122,22 @@ templ sidebar(p pageProps) {
 	</div>
 }
 
-templ folderActions(f folder, back string) {
+templ folderActions(f folder, p pageProps) {
 	@ruta.IconButton(ruta.IconButtonProps{Icon: ruta.IconPlus, Size: ruta.Small, Label: tr(ctx, "New folder in ", "Нова папка в ") + f.title(ctx),
 		Attrs: ds.Merge(ruta.OpenDialog("new-folder"), templ.Attributes{"data-in": f.Path})})
 	if f.Role == "" {
-		@removeFolder(f, back)
+		@removeFolder(f, p)
 	}
 }
 
-templ removeFolder(f folder, back string) {
+templ removeFolder(f folder, p pageProps) {
 	{{ label := tr(ctx, "Delete the folder ", "Видалити папку ") + f.title(ctx) }}
 	<form { post("/settings/folders/remove")... }>
 		<input type="hidden" name="path" value={ f.Path }/>
-		<input type="hidden" name="back" value={ back }/>
+		<input type="hidden" name="back" value={ p.URL }/>
 		@ruta.ConfirmButton(ruta.ConfirmButtonProps{
 			ButtonProps: ruta.ButtonProps{Variant: ruta.Ghost, Size: ruta.Small, Type: ruta.ButtonSubmit, Icon: ruta.IconTrash, Attrs: templ.Attributes{"class": "r-btn-icon", "aria-label": label, "title": label}},
-			Question:    tr(ctx, "Delete the folder and all mail in it: ", "Видалити папку з усіма листами: ") + f.title(ctx) + "?", ConfirmLabel: tr(ctx, "Delete", "Видалити"),
+			Question:    removeQuestion(ctx, f.mailbox, p.Mailboxes), ConfirmLabel: tr(ctx, "Delete", "Видалити"),
 		})
 	</form>
 }

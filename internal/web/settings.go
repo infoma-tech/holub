@@ -182,12 +182,12 @@ func (r *request) removeFolder() error {
 	if back := r.PostFormValue("back"); len(back) > 1 && back[0] == '/' && back[1] != '/' && back[1] != '\\' { // from the tree, and never to another site
 		here = back
 	}
-	err = r.account.DeleteMailbox(r.ctx, path)
-	if errors.Is(err, store.ErrHasChildren) {
-		return r.refuse(here, tr(r.ctx, "Delete the folders inside it first.", "Спершу видаліть папки всередині."))
+	err = r.account.DeleteMailboxTree(r.ctx, path)
+	if errors.Is(err, store.ErrProtected) {
+		return r.refuse(here, tr(r.ctx, "There is a system folder in this one, such as Archive. Move that one out first.", "Усередині є системна папка, наприклад «Архів». Спершу перенесіть її звідси."))
 	}
 	for _, m := range list {
-		if at := "/mail/" + m.id(); m.Path == path && (here == at || strings.HasPrefix(here, at+"/") || strings.HasPrefix(here, at+"?")) {
+		if at := "/mail/" + m.id(); (m.Path == path || strings.HasPrefix(m.Path, path+"/")) && (here == at || strings.HasPrefix(here, at+"/") || strings.HasPrefix(here, at+"?")) {
 			here = "/" // the open folder is gone
 		}
 	}

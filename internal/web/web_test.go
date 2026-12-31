@@ -615,20 +615,19 @@ func TestMonitoring(t *testing.T) {
 func TestRemoveFolderInTree(t *testing.T) {
 	f := setup(t)
 	a := f.account("ann@example.org")
-	for _, path := range []string{"Work", "Work/Bills", "Other", "Third"} {
+	for _, path := range []string{"Work", "Work/Bills", "Work/Bills/2026", "Other", "Third", "Fourth"} {
 		must(t, a.CreateMailbox(t.Context(), path))
 	}
 	_, page := f.get("/mail/1")
-	contains(t, page, "Delete the folder Work/Bills")
+	contains(t, page, "Delete the folder Work/Bills", "all mail in it: Work? The folders inside it go too: Bills, Bills/2026.")
 	if strings.Contains(page, "Delete the folder Inbox") {
 		t.Error("the inbox can be deleted")
 	}
 	for _, c := range []struct{ path, back, at, text string }{
-		{"Work", "/mail/1", "/mail/1", "Delete the folders inside it first"},
-		{"Work", "//elsewhere.example/", "/settings/folders", "Delete the folders inside it first"},
+		{"Fourth", "//elsewhere.example/", "/settings/folders", "Folder deleted"},
 		{"Other", "https://elsewhere.example/", "/settings/folders", "Folder deleted"},
 		{"Third", "/admin/monitoring?period=month", "/admin/monitoring", "Folder deleted"},
-		{"Work/Bills", "/mail/1?q=x", "/mail/1", "Folder deleted"},
+		{"Work/Bills/2026", "/mail/1?q=x", "/mail/1", "Folder deleted"},
 	} {
 		r, page := f.post("/settings/folders/remove", url.Values{"path": {c.path}, "back": {c.back}})
 		if r.Request.URL.Path != c.at {
@@ -640,12 +639,19 @@ func TestRemoveFolderInTree(t *testing.T) {
 	list, err := a.Mailboxes(t.Context())
 	must(t, err)
 	for _, m := range list {
-		if m.Path == "Work" {
+		if m.Path == "Work/Bills" {
 			id = strconv.FormatInt(m.ID, 10)
 		}
 	}
 	r, _ := f.post("/settings/folders/remove", url.Values{"path": {"Work"}, "back": {"/mail/" + id}})
 	if r.StatusCode != http.StatusOK || r.Request.URL.Path != "/mail/1" {
-		t.Errorf("after deleting the open folder: %s at %s", r.Status, r.Request.URL)
+		t.Errorf("after deleting the folder around the open one: %s at %s", r.Status, r.Request.URL)
 	}
+	if list, err = a.Mailboxes(t.Context()); err != nil || slices.ContainsFunc(list, func(m store.Mailbox) bool { return m.Role == "" }) {
+		t.Errorf("left: %v, %v", list, err)
+	}
+	must(t, a.CreateMailbox(t.Context(), "Safe"))
+	must(t, a.RenameMailbox(t.Context(), "Archive", "Safe/Archive"))
+	_, page = f.post("/settings/folders/remove", url.Values{"path": {"Safe"}, "back": {"/mail/1"}})
+	contains(t, page, "Move that one out first")
 }

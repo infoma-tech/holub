@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -270,6 +271,58 @@ func TestRecreatedMailboxHasNewUIDValidity(t *testing.T) {
 		}
 		last = m.UIDValidity
 		must(t, a.DeleteMailbox(t.Context(), "Work"))
+	}
+}
+
+func TestDeleteMailboxTree(t *testing.T) {
+	a, ctx := account(t, newStore(t)), t.Context()
+	paths := func() string {
+		list, err := a.Mailboxes(ctx)
+		must(t, err)
+		var own []string
+		for _, m := range list {
+			if m.Role == "" || strings.Contains(m.Path, "/") {
+				own = append(own, m.Path)
+			}
+		}
+		return strings.Join(own, " ")
+	}
+	blobs := func() int {
+		n := 0
+		must(t, filepath.WalkDir(filepath.Join(a.dir, "blobs"), func(_ string, d os.DirEntry, err error) error {
+			if err == nil && !d.IsDir() {
+				n++
+			}
+			return err
+		}))
+		return n
+	}
+	for i, path := range []string{"Work", "Work/Bills", "Work/Bills/2026", "Workshop"} {
+		must(t, a.CreateMailbox(ctx, path))
+		deliver(t, a, "Subject: "+path, "", strconv.Itoa(i))
+		inbox, err := a.Mailbox(ctx, "INBOX")
+		must(t, err)
+		m, err := a.Mailbox(ctx, path)
+		must(t, err)
+		_, err = a.db.ExecContext(ctx, `UPDATE message SET mailbox = ? WHERE mailbox = ?`, m.ID, inbox.ID)
+		must(t, err)
+	}
+
+	must(t, a.RenameMailbox(ctx, "Archive", "Work/Archive"))
+	if err := a.DeleteMailboxTree(ctx, "Work"); !errors.Is(err, ErrProtected) {
+		t.Errorf("with a role inside: %v", err)
+	}
+	if got := paths(); got != "Work Work/Archive Work/Bills Work/Bills/2026 Workshop" || blobs() != 4 {
+		t.Errorf("after the refusal: %s, %d files", got, blobs())
+	}
+
+	must(t, a.RenameMailbox(ctx, "Work/Archive", "Archive"))
+	must(t, a.DeleteMailboxTree(ctx, "Work"))
+	if got := paths(); got != "Workshop" || blobs() != 1 {
+		t.Errorf("left: %s, %d files", got, blobs())
+	}
+	if err := a.DeleteMailboxTree(ctx, "Work"); !errors.Is(err, ErrNoMailbox) {
+		t.Errorf("again: %v", err)
 	}
 }
 

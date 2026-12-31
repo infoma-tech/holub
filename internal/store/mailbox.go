@@ -175,19 +175,58 @@ func (a *Account) DeleteMailbox(ctx context.Context, path string) error {
 		if children > 0 {
 			return fmt.Errorf("%q: %w", path, ErrHasChildren)
 		}
-		if blobs, err = destroy(ctx, tx, `mailbox = ?`, m.ID); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM mailbox WHERE id = ?`, m.ID); err != nil {
-			return err
-		}
-		_, err = logChange(ctx, tx, "mailbox", m.ID, "destroy")
+		blobs, err = destroyMailbox(ctx, tx, m)
 		return err
 	})
 	if err != nil {
 		return err
 	}
 	return a.dropBlobs(ctx, blobs)
+}
+
+// DeleteMailboxTree removes a mailbox and all those inside it, with their
+// messages. If one of them has a role, everything stays.
+func (a *Account) DeleteMailboxTree(ctx context.Context, path string) error {
+	var blobs []string
+	err := a.update(ctx, func(tx *sql.Tx) error {
+		top, err := findMailbox(ctx, tx, path)
+		if err != nil {
+			return err
+		}
+		list, err := mailboxes(ctx, tx)
+		if err != nil {
+			return err
+		}
+		for _, m := range slices.Backward(list) { // sorted by path, so the inner ones go first
+			if m.ID != top.ID && !strings.HasPrefix(m.Path, top.Path+"/") {
+				continue
+			}
+			if m.Role != "" {
+				return fmt.Errorf("%q: %w", m.Path, ErrProtected)
+			}
+			gone, err := destroyMailbox(ctx, tx, m)
+			if err != nil {
+				return err
+			}
+			blobs = append(blobs, gone...)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	return a.dropBlobs(ctx, blobs)
+}
+
+func destroyMailbox(ctx context.Context, tx *sql.Tx, m Mailbox) (blobs []string, err error) {
+	if blobs, err = destroy(ctx, tx, `mailbox = ?`, m.ID); err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM mailbox WHERE id = ?`, m.ID); err != nil {
+		return nil, err
+	}
+	_, err = logChange(ctx, tx, "mailbox", m.ID, "destroy")
+	return blobs, err
 }
 
 // RenameMailbox moves a mailbox, and the ones in it, to another path. INBOX

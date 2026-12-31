@@ -1122,7 +1122,7 @@ func foldersPage(list []mailbox) templ.Component {
 							return nil
 						})
 						templ_7745c5c3_Err = ruta.ConfirmButton(ruta.ConfirmButtonProps{ButtonProps: ruta.ButtonProps{Variant: ruta.Ghost, Size: ruta.Small, Type: ruta.ButtonSubmit},
-							Question: tr(ctx, "Delete the folder and all mail in it: ", "Видалити папку з усіма листами: ") + m.title(ctx) + "?", ConfirmLabel: tr(ctx, "Delete", "Видалити")}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var50), templ_7745c5c3_Buffer)
+							Question: removeQuestion(ctx, m, list), ConfirmLabel: tr(ctx, "Delete", "Видалити")}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var50), templ_7745c5c3_Buffer)
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
