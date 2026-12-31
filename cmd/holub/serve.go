@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"time"
@@ -16,6 +17,8 @@ import (
 	"github.com/infoma-tech/holub/internal/config"
 	"github.com/infoma-tech/holub/internal/imap"
 	"github.com/infoma-tech/holub/internal/journal"
+	"github.com/infoma-tech/holub/internal/metrics"
+	"github.com/infoma-tech/holub/internal/monitor"
 	"github.com/infoma-tech/holub/internal/outbound"
 	"github.com/infoma-tech/holub/internal/smtp"
 	"github.com/infoma-tech/holub/internal/store"
@@ -41,7 +44,9 @@ type service struct {
 }
 
 func serve(ctx context.Context, c config.Config, st *store.Store) error {
+	counts := metrics.New()
 	recent := journal.New()
+	recent.Seen = counts.Logged
 	log := slog.New(recent.Handler(slog.NewJSONHandler(os.Stderr, nil)))
 
 	// Messages cut off by a crash were never acknowledged, so start empty.
@@ -55,30 +60,39 @@ func serve(ctx context.Context, c config.Config, st *store.Store) error {
 
 	resolver := new(smtp.DNS)
 	queue := outbound.NewQueue(st, log, outbound.NewSender(c.Hostname, st, resolver, log))
-	inbound := &smtp.Inbound{Hostname: c.Hostname, Store: st, Resolver: resolver, Log: log, TempDir: temp}
-	submission := &smtp.Submission{Hostname: c.Hostname, Store: st, Log: log, TempDir: temp, Queued: queue.Wake}
-	pages := (&web.Handler{Config: c, Store: st, Log: log, Journal: recent, Submission: submission}).Server()
+	queue.Metrics = counts
+	watch := &monitor.Monitor{Config: c, Store: st, Log: log, Resolver: resolver, Metrics: counts, Queue: queue}
+	inbound := &smtp.Inbound{Hostname: c.Hostname, Store: st, Resolver: resolver, Log: log, TempDir: temp, Metrics: counts}
+	submission := &smtp.Submission{Hostname: c.Hostname, Store: st, Log: log, TempDir: temp, Queued: queue.Wake, Metrics: counts}
+	pages := (&web.Handler{Config: c, Store: st, Log: log, Journal: recent, Submission: submission, Metrics: counts, Monitor: watch}).Server()
 	// Every open page keeps a connection, like a mail program.
 	services := []service{{name: "http", addr: c.HTTP.Listen, limit: maxClients, serve: pages.Serve, stop: pages.Shutdown}}
+	if c.Metrics.Listen != "" {
+		s := &http.Server{Handler: counts.Handler(), ReadHeaderTimeout: 10 * time.Second}
+		services = append(services, service{"metrics", c.Metrics.Listen, nil, maxConnections, s.Serve, s.Shutdown})
+	}
 
 	if c.TLS.Cert != "" {
 		cert, err := loadCertificate(c.TLS.Cert, c.TLS.Key, log)
 		if err != nil {
 			return fmt.Errorf("tls: %w", err)
 		}
+		watch.CertificateExpires = cert.expires
 		inbound.TLS = cert.config()
 		submission.TLS = cert.config()
 		implicit, startTLS := submission.Server(), submission.Server()
-		mail := (&imap.Server{Store: st, Log: log}).New()
+		mail := (&imap.Server{Store: st, Log: log, Metrics: counts}).New()
 		services = append(services,
 			service{"submission", c.Submission.Listen, cert.config(), maxConnections, implicit.Serve, implicit.Shutdown},
-			service{"submission with STARTTLS", c.Submission.StartTLS, nil, maxConnections, startTLS.Serve, startTLS.Shutdown},
+			service{"submission_starttls", c.Submission.StartTLS, nil, maxConnections, startTLS.Serve, startTLS.Shutdown},
 			service{"imap", c.IMAP.Listen, cert.config(), maxClients, mail.Serve, func(context.Context) error { return mail.Close() }})
 	} else {
 		log.Warn("no TLS certificate: mail will arrive unencrypted, and mail programs cannot log in")
 	}
 	in := inbound.Server()
 	services = append(services, service{"smtp", c.SMTP.Listen, nil, maxConnections, in.Serve, in.Shutdown})
+
+	watch.Register()
 
 	var listeners []net.Listener
 	for _, s := range services {
@@ -90,7 +104,7 @@ func serve(ctx context.Context, c config.Config, st *store.Store) error {
 			return fmt.Errorf("%s: %w", s.name, err)
 		}
 		log.Info("listening", "for", s.name, "addr", ln.Addr().String())
-		ln = netutil.LimitListener(ln, s.limit)
+		ln = counts.Listener(s.name, netutil.LimitListener(ln, s.limit))
 		if s.tls != nil {
 			ln = tls.NewListener(ln, s.tls)
 		}
@@ -117,6 +131,9 @@ func serve(ctx context.Context, c config.Config, st *store.Store) error {
 		}
 	}()
 
+	watched := make(chan struct{})
+	go func() { defer close(watched); watch.Run(ctx) }()
+
 	var result error
 	select {
 	case result = <-failed:
@@ -136,5 +153,7 @@ func serve(ctx context.Context, c config.Config, st *store.Store) error {
 		}
 	}
 	<-sent
+	<-watched
+	watch.Save(context.WithoutCancel(ctx)) // what the last connections did
 	return result
 }

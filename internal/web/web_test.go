@@ -2,14 +2,17 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"fmt"
 	"io"
 	"log/slog"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"slices"
@@ -22,6 +25,9 @@ import (
 	"github.com/infoma-tech/holub/internal/discovery"
 	"github.com/infoma-tech/holub/internal/journal"
 	"github.com/infoma-tech/holub/internal/message"
+	"github.com/infoma-tech/holub/internal/metrics"
+	"github.com/infoma-tech/holub/internal/monitor"
+	"github.com/infoma-tech/holub/internal/outbound"
 	"github.com/infoma-tech/holub/internal/smtp"
 	"github.com/infoma-tech/holub/internal/store"
 )
@@ -40,6 +46,16 @@ type fixture struct {
 	client *http.Client
 }
 
+// noDNS knows no names.
+type noDNS struct{}
+
+func (noDNS) none() error { return &net.DNSError{Err: "no such host", IsNotFound: true} }
+
+func (d noDNS) LookupTXT(context.Context, string) ([]string, error)        { return nil, d.none() }
+func (d noDNS) LookupMX(context.Context, string) ([]*net.MX, error)        { return nil, d.none() }
+func (d noDNS) LookupIPAddr(context.Context, string) ([]net.IPAddr, error) { return nil, d.none() }
+func (d noDNS) LookupAddr(context.Context, string) ([]string, error)       { return nil, d.none() }
+
 // setup runs a server with the accounts ann (an admin, alias sales) and ben, and
 // logs ann in.
 func setup(t *testing.T) fixture {
@@ -56,7 +72,10 @@ func setup(t *testing.T) fixture {
 
 	recent := journal.New()
 	log := slog.New(recent.Handler(slog.NewTextHandler(t.Output(), nil)))
-	h := &Handler{Config: config.Config{Hostname: "mx.example.org"}, Store: st, Log: log, Journal: recent,
+	c := config.Config{Hostname: "mx.example.org", DataDir: temp, PublicIPs: []netip.Addr{netip.MustParseAddr("192.0.2.1")}}
+	counts := metrics.New()
+	watch := &monitor.Monitor{Config: c, Store: st, Log: log, Metrics: counts, Resolver: noDNS{}, Queue: outbound.NewQueue(st, log, nil)}
+	h := &Handler{Config: c, Store: st, Log: log, Journal: recent, Metrics: counts, Monitor: watch,
 		Submission: &smtp.Submission{Hostname: "mx.example.org", Store: st, Log: log, TempDir: t.TempDir(), Queued: func(int64) {}}}
 	server := httptest.NewUnstartedServer(nil)
 	server.Config = h.Server()
@@ -172,7 +191,7 @@ func TestAccess(t *testing.T) {
 	}
 	ben := f
 	ben.client = f.login("ben@example.org")
-	for _, path := range []string{"/admin", "/admin/domains", "/admin/queue"} {
+	for _, path := range []string{"/admin", "/admin/domains", "/admin/monitoring", "/admin/queue"} {
 		if r, _ := ben.get(path); r.StatusCode != http.StatusNotFound {
 			t.Errorf("%s for a user: %s", path, r.Status)
 		}
@@ -572,5 +591,61 @@ func TestSetupLink(t *testing.T) {
 		if code, body := fetch(token); code != http.StatusNotFound || strings.Contains(body, "app-password") {
 			t.Errorf("%s: %d %s", token, code, body)
 		}
+	}
+}
+
+func TestMonitoring(t *testing.T) {
+	f := setup(t)
+	now := time.Now()
+	must(t, f.store.AddTraffic(t.Context(), []store.Traffic{
+		{Hour: now.Truncate(time.Hour), Event: metrics.Received, Count: 41},
+		{Hour: now.Truncate(time.Hour), Event: metrics.Junk, Count: 1},
+		{Hour: now.Truncate(time.Hour).Add(-72 * time.Hour), Event: metrics.Received, Count: 100},
+	}))
+	must(t, f.store.AddBounce(t.Context(), store.Bounce{At: now, Sender: "ann@example.org", Recipient: "x@elsewhere.example", Reason: "no PTR record"}))
+	_, page := f.get("/admin/monitoring")
+	contains(t, page, "still running", ">42<", "x@elsewhere.example", "no PTR record")
+
+	_, page = f.post("/admin/monitoring/check", nil)
+	contains(t, page, "Reverse DNS of 192.0.2.1", "for the PTR record mx.example.org", "example.org: MX", "example.org: DKIM", "ed1, rsa1")
+	_, page = f.get("/admin/monitoring?period=month")
+	contains(t, page, ">142<")
+}
+
+func TestRemoveFolderInTree(t *testing.T) {
+	f := setup(t)
+	a := f.account("ann@example.org")
+	for _, path := range []string{"Work", "Work/Bills", "Other", "Third"} {
+		must(t, a.CreateMailbox(t.Context(), path))
+	}
+	_, page := f.get("/mail/1")
+	contains(t, page, "Delete the folder Work/Bills")
+	if strings.Contains(page, "Delete the folder Inbox") {
+		t.Error("the inbox can be deleted")
+	}
+	for _, c := range []struct{ path, back, at, text string }{
+		{"Work", "/mail/1", "/mail/1", "Delete the folders inside it first"},
+		{"Work", "//elsewhere.example/", "/settings/folders", "Delete the folders inside it first"},
+		{"Other", "https://elsewhere.example/", "/settings/folders", "Folder deleted"},
+		{"Third", "/admin/monitoring?period=month", "/admin/monitoring", "Folder deleted"},
+		{"Work/Bills", "/mail/1?q=x", "/mail/1", "Folder deleted"},
+	} {
+		r, page := f.post("/settings/folders/remove", url.Values{"path": {c.path}, "back": {c.back}})
+		if r.Request.URL.Path != c.at {
+			t.Errorf("%s: at %s", c.path, r.Request.URL)
+		}
+		contains(t, page, c.text)
+	}
+	id := ""
+	list, err := a.Mailboxes(t.Context())
+	must(t, err)
+	for _, m := range list {
+		if m.Path == "Work" {
+			id = strconv.FormatInt(m.ID, 10)
+		}
+	}
+	r, _ := f.post("/settings/folders/remove", url.Values{"path": {"Work"}, "back": {"/mail/" + id}})
+	if r.StatusCode != http.StatusOK || r.Request.URL.Path != "/mail/1" {
+		t.Errorf("after deleting the open folder: %s at %s", r.Status, r.Request.URL)
 	}
 }

@@ -33,6 +33,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	<-h.logins
 	if errors.Is(err, store.ErrLogin) {
 		h.Log.Info("web login failed", "user", address)
+		h.Metrics.Login("web", false)
 		h.showLogin(w, r, http.StatusUnauthorized, address, tr(ctx, "Wrong address or password.", "Неправильна адреса або пароль."))
 		return
 	} else if err != nil {
@@ -41,6 +42,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	}
 	h.tries.forget(address)
 	h.Log.Info("web login", "account", id, "user", address)
+	h.Metrics.Login("web", true)
 	if err := h.startSession(w, r, id); err != nil {
 		h.fail(w, r, err)
 		return

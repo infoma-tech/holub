@@ -25,6 +25,9 @@ type Line struct {
 }
 
 type Journal struct {
+	// Seen, if set, is told about every line.
+	Seen func(slog.Level)
+
 	mu       sync.Mutex
 	lines    []Line
 	count    int64
@@ -102,6 +105,9 @@ func (h handler) Handle(ctx context.Context, r slog.Record) error {
 	details := b.String()
 	if len(details) > maxDetail {
 		details = strings.ToValidUTF8(details[:maxDetail], "") + "…"
+	}
+	if h.journal.Seen != nil {
+		h.journal.Seen(r.Level)
 	}
 	h.journal.add(Line{Time: r.Time, Level: r.Level, Message: r.Message, Details: details})
 	return h.next.Handle(ctx, r)

@@ -48,7 +48,9 @@ func cutLast(path string) (around, name string) {
 
 // holds tells whether users may make folders in a mailbox. In the others with a
 // role they would only surprise: mail there comes and goes on its own.
-func (m mailbox) holds() bool { return m.Role == "" || m.Role == store.Inbox || m.Role == store.Archive }
+func (m mailbox) holds() bool {
+	return m.Role == "" || m.Role == store.Inbox || m.Role == store.Archive
+}
 
 func holders(ctx context.Context, list []mailbox) []ruta.Option {
 	out := []ruta.Option{{Value: "", Label: tr(ctx, "None, at the top", "Ніякої, на верхньому рівні")}}
@@ -115,8 +117,13 @@ templ folderTree(p pageProps, list []folder) {
 							}
 						</a>
 						if f.holds() {
-							@ruta.IconButton(ruta.IconButtonProps{Icon: ruta.IconPlus, Size: ruta.Small, Label: tr(ctx, "New folder in ", "Нова папка в ") + f.title(ctx),
-								Attrs: ds.Merge(ruta.OpenDialog("new-folder"), templ.Attributes{"data-in": f.Path})})
+							<div class="folder-actions">
+								@ruta.IconButton(ruta.IconButtonProps{Icon: ruta.IconPlus, Size: ruta.Small, Label: tr(ctx, "New folder in ", "Нова папка в ") + f.title(ctx),
+									Attrs: ds.Merge(ruta.OpenDialog("new-folder"), templ.Attributes{"data-in": f.Path})})
+								if f.Role == "" {
+									@removeFolder(f, p.URL)
+								}
+							</div>
 						}
 					</div>
 					@folderTree(p, f.Inside)
@@ -124,6 +131,18 @@ templ folderTree(p pageProps, list []folder) {
 			}
 		</ul>
 	}
+}
+
+templ removeFolder(f folder, back string) {
+	{{ label := tr(ctx, "Delete the folder ", "Видалити папку ") + f.title(ctx) }}
+	<form { post("/settings/folders/remove")... }>
+		<input type="hidden" name="path" value={ f.Path }/>
+		<input type="hidden" name="back" value={ back }/>
+		@ruta.ConfirmButton(ruta.ConfirmButtonProps{
+			ButtonProps: ruta.ButtonProps{Variant: ruta.Ghost, Size: ruta.Small, Type: ruta.ButtonSubmit, Icon: ruta.IconTrash, Attrs: templ.Attributes{"class": "r-btn-icon", "aria-label": label, "title": label}},
+			Question:    tr(ctx, "Delete the folder and all mail in it: ", "Видалити папку з усіма листами: ") + f.title(ctx) + "?", ConfirmLabel: tr(ctx, "Delete", "Видалити"),
+		})
+	</form>
 }
 
 // newFolder is one dialog for all buttons: app.js notes the folder of the button

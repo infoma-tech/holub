@@ -45,6 +45,15 @@ persistence:
   # Block storage; NFS does not work.
   storageClassName: ""
 
+# Prometheus metrics on port 9090 (named "metrics") of the pod, at /metrics. No
+# Service and no ingress has this port, so scrape the pod itself.
+metrics:
+  enabled: true
+  dashboard:
+    # A ConfigMap with a dashboard, for the sidecar of the Grafana chart.
+    enabled: false
+    labels: {grafana_dashboard: "1"}
+
 resources:
   requests:
     cpu: 50m

@@ -32,6 +32,8 @@ import (
 	"github.com/infoma-tech/holub/internal/discovery"
 	"github.com/infoma-tech/holub/internal/jmap"
 	"github.com/infoma-tech/holub/internal/journal"
+	"github.com/infoma-tech/holub/internal/metrics"
+	"github.com/infoma-tech/holub/internal/monitor"
 	"github.com/infoma-tech/holub/internal/smtp"
 	"github.com/infoma-tech/holub/internal/store"
 )
@@ -55,6 +57,8 @@ type Handler struct {
 	Log        *slog.Logger
 	Journal    *journal.Journal // what administrators see of the log
 	Submission *smtp.Submission
+	Metrics    *metrics.Metrics
+	Monitor    *monitor.Monitor
 
 	logins chan struct{}
 	tries  tries
@@ -82,7 +86,7 @@ func (h *Handler) Server() *http.Server {
 func (h *Handler) routes() http.Handler {
 	mux := http.NewServeMux()
 	(&discovery.Handler{Hostname: h.Config.Hostname, Store: h.Store, Log: h.Log}).Register(mux)
-	(&jmap.Handler{Store: h.Store, Log: h.Log, Submission: h.Submission, Stop: h.stop}).Register(mux)
+	(&jmap.Handler{Store: h.Store, Log: h.Log, Submission: h.Submission, Stop: h.stop, Metrics: h.Metrics}).Register(mux)
 	mux.Handle(ruta.AssetPrefix, http.StripPrefix(ruta.AssetPrefix, ruta.Assets()))
 	mux.HandleFunc("GET /assets/{file}", serveAsset)
 	mux.HandleFunc("GET /login", h.loginPage)
@@ -135,10 +139,12 @@ func (h *Handler) routes() http.Handler {
 	admin("GET /admin/domains", (*request).domains)
 	admin("POST /admin/domains", (*request).addDomain)
 	admin("GET /admin/domains/{domain}", (*request).domains)
+	admin("GET /admin/monitoring", (*request).monitoring)
+	admin("POST /admin/monitoring/check", (*request).checkNow)
 	admin("GET /admin/queue", (*request).queue)
 
 	// Requests from other sites that change something are refused.
-	return secure(http.NewCrossOriginProtection().Handler(http.MaxBytesHandler(mux, maxForm)))
+	return h.Metrics.HTTP(secure(http.NewCrossOriginProtection().Handler(http.MaxBytesHandler(mux, maxForm))))
 }
 
 // secure sets the headers for every page. Datastar needs unsafe-eval; messages

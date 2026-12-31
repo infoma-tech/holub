@@ -18,3 +18,6 @@ data:
     submission: {listen: ":2465", startTLS: ":2587"}
     imap: {listen: ":2993"}
     http: {listen: ":8080", hostname: {{ include "holub.host" . | quote }}}
+    {{- if .Values.metrics.enabled }}
+    metrics: {listen: ":9090"}
+    {{- end }}

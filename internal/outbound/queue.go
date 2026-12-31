@@ -6,12 +6,15 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"net/textproto"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/emersion/go-smtp"
 
+	"github.com/infoma-tech/holub/internal/metrics"
 	"github.com/infoma-tech/holub/internal/store"
 )
 
@@ -28,9 +31,10 @@ const (
 // Queue sends what accounts have in their outgoing tables. In memory it only
 // keeps when to look into which account.
 type Queue struct {
-	Store  *store.Store
-	Log    *slog.Logger
-	Sender *Sender
+	Store   *store.Store
+	Log     *slog.Logger
+	Sender  *Sender
+	Metrics *metrics.Metrics
 
 	mu   sync.Mutex
 	next map[int64]time.Time // by account
@@ -55,6 +59,32 @@ func (q *Queue) schedule(account int64, at time.Time) {
 	case q.wake <- struct{}{}:
 	default:
 	}
+}
+
+// Waiting returns how many recipients still have to get a message, and since when
+// the first of them waits.
+func (q *Queue) Waiting(ctx context.Context) (count int, oldest time.Time, err error) {
+	q.mu.Lock()
+	ids := slices.Collect(maps.Keys(q.next)) // the others have nothing to send
+	q.mu.Unlock()
+	for _, id := range ids {
+		account, release, err := q.Store.Account(ctx, id)
+		if err != nil {
+			return 0, time.Time{}, err
+		}
+		list, err := account.Outgoing(ctx)
+		release()
+		if err != nil {
+			return 0, time.Time{}, err
+		}
+		count += len(list)
+		for _, o := range list {
+			if oldest.IsZero() || o.CreatedAt.Before(oldest) {
+				oldest = o.CreatedAt
+			}
+		}
+	}
+	return count, oldest, nil
 }
 
 // Run delivers until ctx ends. Deliveries that are under way then get until
@@ -170,19 +200,24 @@ func (q *Queue) deliver(ctx context.Context, id int64, d store.Delivery) {
 	via, results := q.attempt(ctx, account, d)
 	log = log.With("host", via.host, "remote", via.remote, "tls", via.tls, "mta_sts", via.sts,
 		"duration_ms", time.Since(started).Milliseconds(), "age_s", int64(time.Since(d.CreatedAt).Seconds()))
+	local := via.host == localHost
+	q.Metrics.Attempt(local, time.Since(started))
 	retryAt := time.Now().Add(backoff(d.Attempts))
 	for i, r := range d.Recipients {
 		err := results[i]
 		switch {
 		case err == nil:
 			log.Info("message sent", "to", r.Address, "reply", via.reply)
+			q.Metrics.Recipient(local, metrics.Sent)
 			done = append(done, r.ID)
 		case permanent(err) || time.Since(d.CreatedAt) > giveUpAfter:
 			log.Info("message bounced", "to", r.Address, "err", err)
+			q.Metrics.Recipient(local, metrics.Bounced)
 			done = append(done, r.ID)
 			failed = append(failed, failure{r.Address, err})
 		default:
 			log.Info("message delayed", "to", r.Address, "retry_at", retryAt, "err", err)
+			q.Metrics.Recipient(local, metrics.Delayed)
 			later = append(later, r.ID)
 			reason = oneLine(err.Error())
 		}
@@ -191,6 +226,12 @@ func (q *Queue) deliver(ctx context.Context, id int64, d store.Delivery) {
 		if err := q.bounce(saving, account, d, failed); err != nil {
 			log.Error("write bounce", "err", err)
 			return // tried again after the lease, rather than lost in silence
+		}
+		for _, f := range failed {
+			b := store.Bounce{At: time.Now(), Sender: d.Sender, Recipient: f.recipient, Reason: oneLine(f.err.Error())}
+			if err := q.Store.AddBounce(saving, b); err != nil {
+				log.Error("remember bounce", "err", err)
+			}
 		}
 	}
 	if len(done) > 0 {
@@ -209,6 +250,8 @@ func (q *Queue) deliver(ctx context.Context, id int64, d store.Delivery) {
 func backoff(attempts int) time.Duration {
 	return min(5*time.Minute<<min(attempts-1, 10), 8*time.Hour)
 }
+
+const localHost = "local"
 
 // route tells how a message travelled, for the log.
 type route struct {
@@ -231,7 +274,7 @@ func (q *Queue) attempt(ctx context.Context, account *store.Account, d store.Del
 		return route{}, same(d, err)
 	}
 	if local {
-		return route{host: "local"}, q.deliverHere(ctx, d, f)
+		return route{host: localHost}, q.deliverHere(ctx, d, f)
 	}
 	return q.Sender.send(ctx, d, f)
 }

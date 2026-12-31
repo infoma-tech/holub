@@ -81,7 +81,10 @@ func size(n int64) string {
 	case n < 1<<20:
 		return fmt.Sprintf("%d KB", n>>10)
 	}
-	return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
+	if n < 1<<30 {
+		return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
+	}
+	return fmt.Sprintf("%.1f GB", float64(n)/(1<<30))
 }
 
 // people reads addresses from a header as the store keeps it, already decoded.

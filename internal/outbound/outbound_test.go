@@ -276,6 +276,11 @@ func TestSend(t *testing.T) {
 	if b := f.raw(t, f.account, store.Inbox)[0]; !strings.Contains(b, "nobody@remote.example") || !strings.Contains(b, "no such user") || strings.Contains(b, "joe@") {
 		t.Errorf("bounce:\n%s", b)
 	}
+	history, err := f.store.Bounces(t.Context(), time.Unix(0, 0), 10)
+	check(t, err)
+	if len(history) != 1 || history[0].Recipient != "nobody@remote.example" || !strings.Contains(history[0].Reason, "no such user") {
+		t.Errorf("history: %+v", history)
+	}
 	ben, release, err := f.store.Account(t.Context(), 2)
 	check(t, err)
 	defer release()

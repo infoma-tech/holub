@@ -13,14 +13,16 @@ import (
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapserver"
 
+	"github.com/infoma-tech/holub/internal/metrics"
 	"github.com/infoma-tech/holub/internal/store"
 )
 
 // Server serves mail clients. Its listener must speak TLS already: there is no
 // STARTTLS, which RFC 8314 advises against.
 type Server struct {
-	Store *store.Store
-	Log   *slog.Logger
+	Store   *store.Store
+	Log     *slog.Logger
+	Metrics *metrics.Metrics
 	// InsecureAuth allows logins without TLS, for tests.
 	InsecureAuth bool
 }

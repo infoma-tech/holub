@@ -28,6 +28,8 @@ type Config struct {
 	// HTTP serves the settings that mail programs and other servers look up. An
 	// ingress in front of it provides TLS.
 	HTTP HTTP `yaml:"http"`
+	// Metrics is for Prometheus. It has no login, so keep it inside the cluster.
+	Metrics Metrics `yaml:"metrics"`
 }
 
 // TLS names PEM files. Without them the server receives mail unencrypted, and
@@ -48,6 +50,10 @@ type Submission struct {
 
 type IMAP struct {
 	Listen string `yaml:"listen"` // TLS from the start
+}
+
+type Metrics struct {
+	Listen string `yaml:"listen"` // empty: off
 }
 
 type HTTP struct {

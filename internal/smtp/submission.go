@@ -25,6 +25,7 @@ import (
 	"github.com/emersion/go-smtp"
 
 	"github.com/infoma-tech/holub/internal/address"
+	"github.com/infoma-tech/holub/internal/metrics"
 	"github.com/infoma-tech/holub/internal/store"
 )
 
@@ -36,6 +37,7 @@ type Submission struct {
 	TLS      *tls.Config // for STARTTLS; a login needs TLS
 	TempDir  string
 	Queued   func(account int64) // called when an account has new mail to send
+	Metrics  *metrics.Metrics
 }
 
 // Server returns a server that is ready to Serve, on a plain listener with
@@ -75,6 +77,7 @@ func (s *submitter) Auth(mechanism string) (sasl.Server, error) {
 		id, err := s.sub.Store.Login(context.Background(), username, password)
 		if errors.Is(err, store.ErrLogin) {
 			s.log.Info("submission login failed", "user", username)
+			s.sub.Metrics.Login("submission", false)
 			return smtp.ErrAuthFailed
 		} else if err != nil {
 			s.log.Error("submission login", "err", err)
@@ -83,6 +86,7 @@ func (s *submitter) Auth(mechanism string) (sasl.Server, error) {
 		s.account = id
 		s.log = s.log.With("account", id)
 		s.log.Info("submission login", "user", username)
+		s.sub.Metrics.Login("submission", true)
 		return nil
 	}), nil
 }
@@ -250,6 +254,11 @@ func (sub *Submission) submit(log *slog.Logger, m Mail, protocol string, f *os.F
 	}
 	log.Info("message submitted", "id", id, "via", protocol, "from", m.Sender, "to", m.Recipients, "size", size,
 		"dkim_keys", len(keys), "duration_ms", time.Since(started).Milliseconds())
+	if protocol == viaHTTP {
+		sub.Metrics.Submitted("http")
+	} else {
+		sub.Metrics.Submitted("smtp")
+	}
 	sub.Queued(m.Account)
 	return nil
 }

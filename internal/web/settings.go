@@ -174,10 +174,22 @@ func (r *request) moveFolder() error {
 }
 
 func (r *request) removeFolder() error {
-	const here = "/settings/folders"
-	err := r.account.DeleteMailbox(r.ctx, r.PostFormValue("path"))
+	path, here := r.PostFormValue("path"), "/settings/folders"
+	list, err := r.mailboxes()
+	if err != nil {
+		return err
+	}
+	if back := r.PostFormValue("back"); len(back) > 1 && back[0] == '/' && back[1] != '/' && back[1] != '\\' { // from the tree, and never to another site
+		here = back
+	}
+	err = r.account.DeleteMailbox(r.ctx, path)
 	if errors.Is(err, store.ErrHasChildren) {
 		return r.refuse(here, tr(r.ctx, "Delete the folders inside it first.", "Спершу видаліть папки всередині."))
+	}
+	for _, m := range list {
+		if at := "/mail/" + m.id(); m.Path == path && (here == at || strings.HasPrefix(here, at+"/") || strings.HasPrefix(here, at+"?")) {
+			here = "/" // the open folder is gone
+		}
 	}
 	return r.after(err, here, tr(r.ctx, "Folder deleted", "Папку видалено"))
 }

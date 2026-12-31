@@ -15,11 +15,13 @@ body.drags-folder .to-top { display: block; }
 .folder-tools { display: flex; gap: var(--r-space-1); }
 .folder { display: flex; align-items: center; position: relative; }
 .folder > .r-nav-item { flex: 1; min-width: 0; }
-/* The button takes the place of the count while the mouse is on the row. */
+.folder-actions { display: flex; }
+/* The buttons take the place of the count while the mouse is on the row. */
 @media (hover: hover) {
-	.folder > .r-btn { position: absolute; inset-inline-end: var(--r-space-1); opacity: 0; }
-	.folder:hover > .r-btn, .folder > .r-btn:focus-visible { opacity: 1; }
-	.folder:has(> .r-btn):hover .r-count, .folder:has(> .r-btn:focus-visible) .r-count { visibility: hidden; }
+	.folder-actions { position: absolute; inset-inline-end: var(--r-space-1); opacity: 0; }
+	.folder:hover > .folder-actions, .folder-actions:focus-within { opacity: 1; }
+	.folder:has(> .folder-actions):hover .r-count, .folder:has(> .folder-actions:focus-within) .r-count { visibility: hidden; }
+	.folder:has(> .folder-actions):hover .r-nav-item, .folder:has(> .folder-actions:focus-within) .r-nav-item { padding-inline-end: 4.75rem; }
 }
 .folders > button { margin-top: .125rem; }
 .folders .r-nav-item > span:first-of-type { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -84,6 +86,21 @@ form:has(#select-all:checked) .all-selected { display: block; }
 .phone-code svg { display: block; width: 100%; max-width: 14rem; border-radius: var(--r-radius-md); background: #fff; fill: #000; }
 .phone-code figcaption { display: grid; gap: var(--r-space-1); margin-top: var(--r-space-3); }
 .phone-code figcaption span { color: var(--r-fg-muted); font-size: var(--r-text-sm); }
+
+@media (min-width: 40rem) { .figures .r-stat-group { grid-template-columns: repeat(3, 1fr); } }
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: var(--r-space-6); }
+.chart { margin: 0; }
+.chart figcaption, .chart-axis { display: flex; align-items: baseline; justify-content: space-between; gap: var(--r-space-3); }
+.chart figcaption span, .chart-axis { color: var(--r-fg-muted); font-size: var(--r-text-sm); }
+.chart svg { display: block; width: 100%; margin-block: var(--r-space-3) var(--r-space-1); overflow: visible; }
+.chart path { fill: var(--r-brand); }
+.chart rect { fill: transparent; }
+.chart g:hover rect { fill: var(--r-brand-soft); }
+.chart line { stroke: var(--r-border-strong); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.as-table { margin-top: var(--r-space-4); }
+.as-table summary { width: fit-content; color: var(--r-fg-muted); font-size: var(--r-text-sm); cursor: pointer; }
+.number { text-align: end; font-variant-numeric: tabular-nums; }
+.check-name { font-weight: var(--r-weight-medium, 500); }
 
 .log-time { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .log-details { color: var(--r-fg-muted); overflow-wrap: anywhere; }

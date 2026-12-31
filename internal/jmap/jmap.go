@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/infoma-tech/holub/internal/metrics"
 	"github.com/infoma-tech/holub/internal/smtp"
 	"github.com/infoma-tech/holub/internal/store"
 )
@@ -42,6 +43,7 @@ type Handler struct {
 	Log        *slog.Logger
 	Submission *smtp.Submission
 	Stop       <-chan struct{} // ends the event streams
+	Metrics    *metrics.Metrics
 }
 
 // Register adds the pages. All need an app password, as for mail programs.
@@ -70,6 +72,9 @@ func (h *Handler) withUser(w http.ResponseWriter, r *http.Request, serve func(*s
 	name, password, _ := r.BasicAuth()
 	id, err := h.Store.Login(ctx, name, password)
 	if errors.Is(err, store.ErrLogin) {
+		if name != "" { // clients first ask without a password
+			h.Metrics.Login("jmap", false)
+		}
 		w.Header().Set("WWW-Authenticate", `Basic realm="Holub", charset="UTF-8"`)
 		problem(w, http.StatusUnauthorized, "about:blank", "Log in with your address and an app password")
 		return

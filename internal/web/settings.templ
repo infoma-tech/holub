@@ -190,6 +190,7 @@ func adminTabs(ctx context.Context, active string) []ruta.NavItem {
 	return []ruta.NavItem{
 		{Label: tr(ctx, "Accounts", "Скриньки"), Href: "/admin", Icon: ruta.IconUsers, Active: active == "accounts"},
 		{Label: tr(ctx, "Domains", "Домени"), Href: "/admin/domains", Icon: ruta.IconGlobe, Active: active == "domains"},
+		{Label: tr(ctx, "Monitoring", "Моніторинг"), Href: "/admin/monitoring", Icon: ruta.IconGauge, Active: active == "monitoring"},
 		{Label: tr(ctx, "Queue and log", "Черга й журнал"), Href: "/admin/queue", Icon: ruta.IconHistory, Active: active == "queue"},
 	}
 }

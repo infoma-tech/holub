@@ -1,0 +1,217 @@
+package web
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"time"
+
+	"github.com/infoma-tech/ruta"
+
+	"github.com/infoma-tech/holub/internal/metrics"
+	"github.com/infoma-tech/holub/internal/monitor"
+	"github.com/infoma-tech/holub/internal/store"
+)
+
+type monitoringProps struct {
+	Month    bool
+	Spans    []span
+	Findings []finding
+	Checked  time.Time // zero before the first check is done
+	Server   monitor.Server
+	Bounces  []store.Bounce
+}
+
+func (p monitoringProps) figure(kinds ...string) string {
+	return strconv.FormatInt(total(p.Spans, kinds...), 10)
+}
+
+// warn colors a figure that should be zero.
+func warn(n int64) ruta.Tone {
+	if n > 0 {
+		return ruta.Danger
+	}
+	return ""
+}
+
+func waiting(ctx context.Context, s monitor.Server) string {
+	if s.Waiting == 0 {
+		return tr(ctx, "nothing waits", "нічого не чекає")
+	}
+	return tr(ctx, "since ", "з ") + shortTime(ctx, s.Oldest)
+}
+
+templ monitoringPage(p monitoringProps) {
+	@adminPage("monitoring") {
+		@ruta.Card(ruta.CardProps{Title: tr(ctx, "Checks", "Перевірки"), Flush: true, Description: checkedAt(ctx, p.Checked), Actions: checkButton()}) {
+			@findingsTable(p.Findings)
+		}
+		@ruta.Tabs(ruta.TabsProps{Label: tr(ctx, "Period", "Період"), Segmented: true, Items: []ruta.TabItem{
+			{Label: tr(ctx, "24 hours", "24 години"), Href: "/admin/monitoring", Active: !p.Month},
+			{Label: tr(ctx, "30 days", "30 днів"), Href: "/admin/monitoring?period=month", Active: p.Month},
+		}})
+		<div class="figures">
+			@ruta.StatGroup() {
+				@ruta.Stat(ruta.StatProps{Label: tr(ctx, "Received", "Отримано"), Value: p.figure(incoming...), Hint: tr(ctx, "spam: ", "спам: ") + p.figure(metrics.Junk)})
+				@ruta.Stat(ruta.StatProps{Label: tr(ctx, "Refused", "Відхилено нами"), Value: p.figure(metrics.Refused)})
+				@ruta.Stat(ruta.StatProps{Label: tr(ctx, "Sent", "Надіслано"), Value: p.figure(metrics.Sent), Hint: tr(ctx, "put off: ", "відкладено: ") + p.figure(metrics.Delayed)})
+				@ruta.Stat(ruta.StatProps{Label: tr(ctx, "Not delivered", "Не доставлено"), Value: p.figure(metrics.Bounced), Tone: warn(total(p.Spans, metrics.Bounced))})
+				@ruta.Stat(ruta.StatProps{Label: tr(ctx, "In the queue now", "Зараз у черзі"), Value: strconv.Itoa(p.Server.Waiting), Hint: waiting(ctx, p.Server), Href: "/admin/queue"})
+				@ruta.Stat(ruta.StatProps{Label: tr(ctx, "Failed logins", "Невдалі входи"), Value: p.figure(metrics.LoginFailed), Href: "/admin/queue"})
+			}
+		</div>
+		@ruta.Card(ruta.CardProps{Title: tr(ctx, "Mail over time", "Пошта за часом")}) {
+			<div class="charts">
+				@barChart(tr(ctx, "Received", "Отримано"), p, incoming)
+				@barChart(tr(ctx, "Sent", "Надіслано"), p, outgoing)
+			</div>
+			<details class="as-table">
+				<summary>{ tr(ctx, "Show as a table", "Показати таблицею") }</summary>
+				@spansTable(p)
+			</details>
+		}
+		if len(p.Bounces) > 0 {
+			@ruta.Card(ruta.CardProps{Title: tr(ctx, "Not delivered", "Не доставлено"), Flush: true, Description: tr(ctx, "The senders got a message about it.", "Відправники отримали про це лист.")}) {
+				@bouncesTable(p.Bounces)
+			}
+		}
+	}
+}
+
+func checkedAt(ctx context.Context, at time.Time) string {
+	if at.IsZero() {
+		return tr(ctx, "The first check is still running.", "Перша перевірка ще триває.")
+	}
+	return tr(ctx, "DNS was last checked at ", "DNS востаннє перевірено о ") + local(ctx, at).Format("15:04") + tr(ctx, ", then every hour.", ", далі щогодини.")
+}
+
+templ checkButton() {
+	<form { post("/admin/monitoring/check")... }>
+		@ruta.Button(ruta.ButtonProps{Size: ruta.Small, Type: ruta.ButtonSubmit}) {
+			{ tr(ctx, "Check now", "Перевірити зараз") }
+		}
+	</form>
+}
+
+func stateBadge(ctx context.Context, s monitor.State) (string, ruta.Tone) {
+	switch s {
+	case monitor.OK:
+		return tr(ctx, "OK", "Гаразд"), ruta.Success
+	case monitor.Problem:
+		return tr(ctx, "Problem", "Проблема"), ruta.Danger
+	}
+	return tr(ctx, "Unknown", "Невідомо"), ruta.Warning
+}
+
+templ findingsTable(list []finding) {
+	@ruta.Table(ruta.TableProps{Caption: tr(ctx, "Checks", "Перевірки"), CaptionHidden: true, Stack: true}) {
+		<thead>
+			<tr>
+				<th scope="col">{ tr(ctx, "State", "Стан") }</th>
+				<th scope="col">{ tr(ctx, "What", "Що") }</th>
+				<th scope="col">{ tr(ctx, "Details", "Подробиці") }</th>
+			</tr>
+		</thead>
+		<tbody>
+			for _, f := range list {
+				{{ label, tone := stateBadge(ctx, f.State) }}
+				<tr>
+					<td>
+						@ruta.Badge(ruta.BadgeProps{Tone: tone}) {
+							{ label }
+						}
+					</td>
+					<td class="check-name">{ f.What }</td>
+					<td class="log-details">
+						{ f.Detail }
+						if f.Href != "" {
+							<a href={ templ.SafeURL(f.Href) }>{ tr(ctx, "Records to publish", "Потрібні записи") }</a>
+						}
+					</td>
+				</tr>
+			}
+		</tbody>
+	}
+}
+
+templ barChart(title string, p monitoringProps, kinds []string) {
+	{{ c := newChart(ctx, p.Spans, p.Month, kinds) }}
+	<figure class="chart">
+		<figcaption>
+			<strong>{ title }</strong>
+			<span>{ peak(ctx, c.Peak, p.Month) }</span>
+		</figcaption>
+		<svg viewBox={ fmt.Sprintf("0 0 %d %d", chartWidth, chartHeight) } role="img" aria-label={ title + ": " + p.figure(kinds...) }>
+			for _, b := range c.Bars {
+				<g>
+					<title>{ b.Text }</title>
+					<rect x={ fmt.Sprintf("%.1f", b.X) } y="0" width={ fmt.Sprintf("%.1f", b.Width) } height={ strconv.Itoa(chartHeight) }></rect>
+					if b.Path != "" {
+						<path d={ b.Path }></path>
+					}
+				</g>
+			}
+			<line x1="0" x2={ strconv.Itoa(chartWidth) } y1={ strconv.Itoa(chartHeight) } y2={ strconv.Itoa(chartHeight) }></line>
+		</svg>
+		<div class="chart-axis">
+			<span>{ spanName(ctx, p.Spans[0].Start, p.Month) }</span>
+			<span>{ spanName(ctx, p.Spans[len(p.Spans)/2].Start, p.Month) }</span>
+			<span>{ spanName(ctx, p.Spans[len(p.Spans)-1].Start, p.Month) }</span>
+		</div>
+	</figure>
+}
+
+func peak(ctx context.Context, n int64, month bool) string {
+	if month {
+		return fmt.Sprintf(tr(ctx, "at most %d a day", "найбільше за день: %d"), n)
+	}
+	return fmt.Sprintf(tr(ctx, "at most %d an hour", "найбільше за годину: %d"), n)
+}
+
+templ spansTable(p monitoringProps) {
+	@ruta.Table(ruta.TableProps{Caption: tr(ctx, "Mail over time", "Пошта за часом"), CaptionHidden: true}) {
+		<thead>
+			<tr>
+				<th scope="col">{ tr(ctx, "From", "Від") }</th>
+				<th scope="col" class="number">{ tr(ctx, "Received", "Отримано") }</th>
+				<th scope="col" class="number">{ tr(ctx, "Refused", "Відхилено нами") }</th>
+				<th scope="col" class="number">{ tr(ctx, "Sent", "Надіслано") }</th>
+				<th scope="col" class="number">{ tr(ctx, "Not delivered", "Не доставлено") }</th>
+			</tr>
+		</thead>
+		<tbody>
+			for _, s := range p.Spans {
+				<tr>
+					<td>{ spanName(ctx, s.Start, p.Month) }</td>
+					<td class="number">{ strconv.FormatInt(s.sum(incoming...), 10) }</td>
+					<td class="number">{ strconv.FormatInt(s.sum(metrics.Refused), 10) }</td>
+					<td class="number">{ strconv.FormatInt(s.sum(outgoing...), 10) }</td>
+					<td class="number">{ strconv.FormatInt(s.sum(metrics.Bounced), 10) }</td>
+				</tr>
+			}
+		</tbody>
+	}
+}
+
+templ bouncesTable(list []store.Bounce) {
+	@ruta.Table(ruta.TableProps{Caption: tr(ctx, "Not delivered", "Не доставлено"), CaptionHidden: true, Stack: true}) {
+		<thead>
+			<tr>
+				<th scope="col">{ tr(ctx, "Time", "Час") }</th>
+				<th scope="col">{ tr(ctx, "From", "Від") }</th>
+				<th scope="col">{ tr(ctx, "To", "Кому") }</th>
+				<th scope="col">{ tr(ctx, "Reason", "Причина") }</th>
+			</tr>
+		</thead>
+		<tbody>
+			for _, b := range list {
+				<tr>
+					<td class="log-time">{ local(ctx, b.At).Format("02.01 15:04") }</td>
+					<td>{ b.Sender }</td>
+					<td>{ b.Recipient }</td>
+					<td class="log-details">{ b.Reason }</td>
+				</tr>
+			}
+		</tbody>
+	}
+}

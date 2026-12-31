@@ -22,6 +22,7 @@ import (
 	"github.com/emersion/go-smtp"
 
 	"github.com/infoma-tech/holub/internal/address"
+	"github.com/infoma-tech/holub/internal/metrics"
 	"github.com/infoma-tech/holub/internal/store"
 )
 
@@ -42,6 +43,7 @@ type Inbound struct {
 	Log      *slog.Logger
 	TLS      *tls.Config // nil disables STARTTLS
 	TempDir  string      // holds messages while they are checked
+	Metrics  *metrics.Metrics
 }
 
 // Server returns a server that is ready to Serve.
@@ -109,6 +111,7 @@ func (s *session) Rcpt(to string, _ *smtp.RcptOptions) error {
 	err := s.addRecipient(to)
 	if err != nil {
 		s.log.Info("recipient refused", "helo", s.helo(), "tls", s.tlsVersion(), "from", s.from.String(), "to", to, "err", err)
+		s.in.Metrics.NotAccepted(refusal(err))
 	}
 	return err
 }
@@ -140,8 +143,15 @@ func (s *session) Data(r io.Reader) error {
 	err := s.accept(r, id, received, log)
 	if err != nil {
 		log.Info("message refused", "message_id", s.messageID, "duration_ms", time.Since(received).Milliseconds(), "err", err)
+		s.in.Metrics.NotAccepted(refusal(err))
 	}
 	return err
+}
+
+// refusal tells whether an SMTP reply is final.
+func refusal(err error) bool {
+	var reply *smtp.SMTPError
+	return errors.As(err, &reply) && reply.Code >= 500
 }
 
 // accept checks and delivers a message. Its errors are SMTP replies.
@@ -184,6 +194,7 @@ func (s *session) accept(r io.Reader, id string, received time.Time, log *slog.L
 			return tryLater()
 		}
 	}
+	s.in.Metrics.Delivered(role == store.Junk, time.Since(received))
 	log.Info("message delivered", "mailbox", role, "message_id", s.messageID, "duration_ms", time.Since(received).Milliseconds())
 	return nil
 }

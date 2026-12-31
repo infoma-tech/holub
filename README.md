@@ -49,6 +49,22 @@ Then log in at https://mail.example.org. Everything else is there: more accounts
 
 There is always one pod. A restart is a short pause, and other servers deliver again what they could not in the meantime.
 
+## Monitoring
+
+Administration → Monitoring shows whether DNS records, reverse DNS, the certificate and the storage are as they should be, the traffic of the last day and month, and why mail was not delivered.
+
+The same is there for Prometheus: port 9090 of the pod serves `/metrics`, and no Service or ingress exposes it. Counters and gauges start with `holub_`. With `metrics.dashboard.enabled: true` the chart also creates a ConfigMap with a [Grafana dashboard](charts/holub/dashboards/holub.json). Outside Kubernetes, set `metrics.listen`.
+
+These are worth an alert:
+
+| Expression | Meaning |
+|---|---|
+| `holub_dns_check_ok == 0` | other servers may refuse the mail |
+| `holub_queue_oldest_seconds > 6 * 3600` | mail does not get out |
+| `increase(holub_recipients_total{result="bounced"}[1h]) > 5` | many messages are refused elsewhere |
+| `holub_certificate_expiry_timestamp_seconds - time() < 14 * 86400` | the certificate was not renewed |
+| `holub_storage_free_bytes / holub_storage_size_bytes < 0.1` | the volume fills up |
+
 ## Back up and restore
 
 ```sh
@@ -82,7 +98,7 @@ smtp:
 tls: {cert: tls.crt, key: tls.key}   # without it, mail programs cannot log in
 http:
   listen: ":8080"   # behind an ingress with TLS; hostname, if it has another name
-# also: submission.listen ":465", submission.startTLS ":587", imap.listen ":993"
+# also: metrics.listen ":9090", submission.listen ":465", submission.startTLS ":587", imap.listen ":993"
 ```
 
 ```sh

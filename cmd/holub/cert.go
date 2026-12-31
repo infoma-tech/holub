@@ -42,15 +42,19 @@ func (c *certificate) reload() error {
 }
 
 func (c *certificate) config() *tls.Config {
-	return &tls.Config{GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		if time.Since(c.checked) > time.Minute {
-			c.checked = time.Now()
-			if err := c.reload(); err != nil {
-				c.log.Error("reload certificate, keeping the old one", "err", err)
-			}
-		}
-		return c.current, nil
-	}}
+	return &tls.Config{GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return c.get(), nil }}
 }
+
+func (c *certificate) get() *tls.Certificate {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if time.Since(c.checked) > time.Minute {
+		c.checked = time.Now()
+		if err := c.reload(); err != nil {
+			c.log.Error("reload certificate, keeping the old one", "err", err)
+		}
+	}
+	return c.current
+}
+
+func (c *certificate) expires() time.Time { return c.get().Leaf.NotAfter }

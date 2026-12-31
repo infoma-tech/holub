@@ -45,6 +45,7 @@ func (s *session) Login(username, password string) error {
 	id, err := s.server.Store.Login(background, username, password)
 	if errors.Is(err, store.ErrLogin) {
 		s.log.Info("imap login failed", "user", username)
+		s.server.Metrics.Login("imap", false)
 		return imapserver.ErrAuthFailed
 	} else if err != nil {
 		return err
@@ -58,6 +59,7 @@ func (s *session) Login(username, password string) error {
 	s.account, s.release, s.since = account, release, time.Now()
 	s.log = s.log.With("account", id)
 	s.log.Info("imap login", "user", username)
+	s.server.Metrics.Login("imap", true)
 	return nil
 }
 

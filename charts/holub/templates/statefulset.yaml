@@ -44,6 +44,9 @@ spec:
             - {name: imaps, containerPort: 2993}
             {{- end }}
             - {name: http, containerPort: 8080}
+            {{- if .Values.metrics.enabled }}
+            - {name: metrics, containerPort: 9090}
+            {{- end }}
           readinessProbe:
             httpGet: {path: /healthz, port: http}
             periodSeconds: 5
