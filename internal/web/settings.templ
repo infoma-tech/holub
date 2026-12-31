@@ -132,7 +132,7 @@ templ devicesPage(p devicesProps) {
 			}
 			<form { post("/settings/devices")... }>
 				@ruta.FormGrid() {
-					@ruta.Input(ruta.InputProps{FieldProps: ruta.FieldProps{Name: "name", Label: tr(ctx, "New device", "Новий пристрій"), Hint: tr(ctx, "For example: phone.", "Наприклад: телефон."), Required: true}})
+					@ruta.Input(ruta.InputProps{FieldProps: ruta.FieldProps{Name: "name", Label: tr(ctx, "New device", "Новий пристрій"), Hint: tr(ctx, "For example: phone. Next you get a password and QR codes for a phone.", "Наприклад: телефон. Далі ви отримаєте пароль і QR-коди для телефона."), Required: true}})
 					@save(tr(ctx, "Create password", "Створити пароль"))
 				}
 			</form>

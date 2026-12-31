@@ -788,7 +788,7 @@ func devicesPage(p devicesProps) templ.Component {
 						}()
 					}
 					ctx = templ.InitializeContext(ctx)
-					templ_7745c5c3_Err = ruta.Input(ruta.InputProps{FieldProps: ruta.FieldProps{Name: "name", Label: tr(ctx, "New device", "Новий пристрій"), Hint: tr(ctx, "For example: phone.", "Наприклад: телефон."), Required: true}}).Render(ctx, templ_7745c5c3_Buffer)
+					templ_7745c5c3_Err = ruta.Input(ruta.InputProps{FieldProps: ruta.FieldProps{Name: "name", Label: tr(ctx, "New device", "Новий пристрій"), Hint: tr(ctx, "For example: phone. Next you get a password and QR codes for a phone.", "Наприклад: телефон. Далі ви отримаєте пароль і QR-коди для телефона."), Required: true}}).Render(ctx, templ_7745c5c3_Buffer)
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
